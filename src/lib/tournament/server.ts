@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import type { Payload, Where } from 'payload'
 import { getPayloadClient } from '@/lib/payload'
 import { getUserTenantIds, type SessionUser } from './session'
-import { TournamentError } from './orchestrator'
+import { TournamentError, isNumericRef } from './orchestrator'
 
 /**
  * Returns an authenticated admin/manager Payload client, or null if unauthorized.
@@ -56,11 +56,11 @@ export async function requireTournamentManager(
   if (!auth) return null
   const { payload, user } = auth
   try {
-    const numeric = Number(ref)
-    const byRef: Where = Number.isFinite(numeric) && String(numeric) === ref ? { id: { equals: numeric } } : { slug: { equals: ref } }
-    // Slugs are unique per organization only: two clubs may both have "cup". Looking the
-    // slug up across all of them could pick the other club's, and then refuse the caller
-    // their own tournament. Search the caller's organizations (all of them for a super-admin).
+    const byRef: Where = isNumericRef(ref) ? { id: { equals: Number(ref) } } : { slug: { equals: ref } }
+    // Search the caller's organizations only (all of them for a super-admin). Slugs are
+    // unique across the platform today (Tournaments.slug, unique: true), so this is defence
+    // in depth: if slugs ever become unique per organization, a lookup across all of them
+    // could pick another club's "cup" and refuse the caller their own.
     const tenants = getUserTenantIds(user)
     const res = await payload.find({
       collection: 'tournaments',

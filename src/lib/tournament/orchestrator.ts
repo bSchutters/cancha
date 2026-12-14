@@ -839,33 +839,42 @@ export async function devSimulate(payload: Payload, slugOrId: Id) {
  * tournament 2, then the reset or the referee draw acted on the one with slug "2".
  */
 async function resolveTournament(payload: Payload, slugOrId: Id): Promise<AnyDoc> {
-  const ref = String(slugOrId)
-  if (typeof slugOrId === 'number' || String(Number(ref)) === ref) return loadTournament(payload, Number(ref))
+  if (isNumericRef(slugOrId)) return loadTournament(payload, Number(slugOrId))
   const bySlug = await payload.find({
     collection: 'tournaments',
     where: { slug: { equals: String(slugOrId) } },
     limit: 1,
     depth: 0,
   })
-  if (bySlug.docs[0]) return bySlug.docs[0] as AnyDoc
-  return loadTournament(payload, slugOrId)
+  if (!bySlug.docs[0]) throw new TournamentError('NOT_FOUND', 'Tournoi introuvable')
+  return bySlug.docs[0] as AnyDoc
+}
+
+/** A reference that is an id rather than a slug: the rule requireTournamentManager uses too. */
+export function isNumericRef(ref: Id): boolean {
+  const n = Number(ref)
+  return Number.isFinite(n) && String(n) === String(ref)
 }
 
 /**
  * Reset a tournament: delete all matches, clear group assignments, and set the
  * status back to `registration`. Inscriptions (teams) are kept.
+ *
+ * Takes the id the route guard checked, never a slug. With `req` (a transaction) the reset
+ * is all or nothing.
  */
-export async function resetTournament(payload: Payload, slugOrId: Id) {
-  const tournament = await resolveTournament(payload, slugOrId)
+export async function resetTournament(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
 
   const matches = await payload.find({
     collection: 'tournament-matches',
     where: { tournament: { equals: tournament.id } },
     limit: 5000,
     depth: 0,
+    req,
   })
   for (const m of matches.docs as AnyDoc[]) {
-    await payload.delete({ collection: 'tournament-matches', id: m.id })
+    await payload.delete({ collection: 'tournament-matches', id: m.id, req })
   }
 
   const teams = await payload.find({
@@ -873,10 +882,11 @@ export async function resetTournament(payload: Payload, slugOrId: Id) {
     where: { tournament: { equals: tournament.id } },
     limit: 1000,
     depth: 0,
+    req,
   })
   for (const t of teams.docs as AnyDoc[]) {
     if (t.group_label) {
-      await payload.update({ collection: 'tournament-teams', id: t.id, data: { group_label: null } })
+      await payload.update({ collection: 'tournament-teams', id: t.id, data: { group_label: null }, req })
     }
   }
 
@@ -884,6 +894,7 @@ export async function resetTournament(payload: Payload, slugOrId: Id) {
     collection: 'tournaments',
     id: tournament.id,
     data: { status: 'registration', fairplay_winner_team: null, draw_revealed: false },
+    req,
   })
 
   return { deletedMatches: matches.docs.length, status: 'registration' }
@@ -933,17 +944,25 @@ async function assignRefereesNoClash(payload: Payload, matches: AnyDoc[], refere
   return assigned
 }
 
-/** Randomly assign a referee to every match (override stays possible per match). */
-export async function assignRefereesRandomly(payload: Payload, slugOrId: Id) {
-  const tournament = await resolveTournament(payload, slugOrId)
-  const [matchesRes, referees] = await Promise.all([
-    payload.find({ collection: 'tournament-matches', where: { tournament: { equals: tournament.id } }, limit: 2000, depth: 0 }),
-    loadReferees(payload, tournament),
-  ])
+/**
+ * Randomly assign a referee to every match (override stays possible per match). Takes the id
+ * the route guard checked, never a slug.
+ */
+export async function assignRefereesRandomly(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
+  // One after the other: inside a transaction both reads share one connection.
+  const matchesRes = await payload.find({
+    collection: 'tournament-matches',
+    where: { tournament: { equals: tournament.id } },
+    limit: 2000,
+    depth: 0,
+    req,
+  })
+  const referees = await loadReferees(payload, tournament, req)
   if (referees.length === 0) {
     throw new TournamentError('PRECONDITION_FAILED', 'Aucun arbitre à affecter')
   }
-  const assigned = await assignRefereesNoClash(payload, matchesRes.docs as AnyDoc[], referees)
+  const assigned = await assignRefereesNoClash(payload, matchesRes.docs as AnyDoc[], referees, req)
   return { assigned, referees: referees.length }
 }
 

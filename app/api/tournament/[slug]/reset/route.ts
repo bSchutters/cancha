@@ -11,5 +11,5 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const auth = await requireTournamentManager(request, slug)
   if (!auth) return unauthorized()
   // Same lock as the draw and the generators: a reset must not interleave with them.
-  return runAction(() => withTournamentTransaction(auth.payload, auth.tournamentId, () => resetTournament(auth.payload, auth.tournamentId)))
+  return runAction(() => withTournamentTransaction(auth.payload, auth.tournamentId, (req) => resetTournament(auth.payload, auth.tournamentId, req)))
 }

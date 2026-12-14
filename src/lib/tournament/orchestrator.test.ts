@@ -266,7 +266,7 @@ describe('resetTournament', () => {
       'tournament-teams': eight().map((t) => ({ ...t, group_label: 'A' })),
       'tournament-matches': [{ id: 50, tournament: 1, phase: 'group' }, { id: 51, tournament: 1, phase: 'knockout' }],
     })
-    const result = await resetTournament(store.payload, 'cup')
+    const result = await resetTournament(store.payload, 1)
     expect(result.deletedMatches).toBe(2)
     expect(store.rows('tournament-matches')).toHaveLength(0)
     expect(store.rows('tournament-teams')).toHaveLength(8)
@@ -282,7 +282,7 @@ describe('resetTournament', () => {
       ],
       'tournament-matches': [{ id: 50, tournament: 1, phase: 'group' }],
     })
-    await resetTournament(store.payload, 2)
+    await resetTournament(store.payload, '2')
     expect(store.rows('tournament-matches')).toHaveLength(1)
     expect(store.rows('tournaments').find((t) => t.id === 1)?.status).toBe('live')
     expect(store.rows('tournaments').find((t) => t.id === 2)?.status).toBe('registration')
@@ -297,6 +297,23 @@ describe('resetTournament', () => {
     await resetTournament(store.payload, 1)
     expect(store.rows('tournament-matches').map((m) => m.id)).toEqual([60])
     expect(store.rows('tournament-teams').find((t) => t.id === 2)?.group_label).toBe('A')
+  })
+})
+
+describe('resolving a tournament reference', () => {
+  it('treats only a finite whole number as an id', async () => {
+    const { isNumericRef } = await import('./orchestrator')
+    expect(isNumericRef(2)).toBe(true)
+    expect(isNumericRef('2')).toBe(true)
+    expect(isNumericRef('cup')).toBe(false)
+    expect(isNumericRef('02')).toBe(false)
+    expect(isNumericRef('NaN')).toBe(false)
+    expect(isNumericRef('Infinity')).toBe(false)
+  })
+
+  it('a reset by an unknown id is NOT_FOUND', async () => {
+    const store = fakeStore({ tournaments: [tournament()] })
+    await expect(resetTournament(store.payload, 404)).rejects.toMatchObject({ code: 'NOT_FOUND' })
   })
 })
 

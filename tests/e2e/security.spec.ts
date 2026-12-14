@@ -130,16 +130,29 @@ test.describe('tenant isolation over Payload REST', () => {
     const cookie = (await page.context().cookies()).map((c) => `${c.name}=${c.value}`).join('; ')
     const headers = { cookie, 'content-type': 'application/json' }
 
-    const attempts = [
+    // Control: the session is valid for the REST API, so a refusal below is the tenant rule,
+    // not a missing login.
+    const me = await request.get('/api/users/me', { headers: { cookie } })
+    expect(me.ok()).toBe(true)
+    expect((await me.json()).user?.email).toBe(attacker.email)
+
+    // Another club's documents are invisible to the multi-tenant scope: 404, as if absent.
+    const invisible = [
       request.patch(`/api/tournaments/${victim.id}`, { headers, data: { name: 'Hacked' } }),
       request.patch(`/api/tournament-teams/${victim.team.id}`, { headers, data: { name: 'Hacked', registration_status: 'rejected' } }),
       request.patch(`/api/tournament-matches/${victim.matchId}`, { headers, data: { score_home: 9, score_away: 0 } }),
       request.delete(`/api/tournament-teams/${victim.team.id}`, { headers }),
-      request.post('/api/tournament-teams', { headers, data: { tournament: victim.id, name: 'Intruder' } }),
     ]
-    for (const res of await Promise.all(attempts)) {
-      expect(res.ok(), `${res.url()} must refuse a manager of another organization`).toBe(false)
+    for (const res of await Promise.all(invisible)) {
+      expect(res.status(), res.url()).toBe(404)
     }
+    // A team created in another club's tournament, every required field present, is refused
+    // by the tenant hook (the tenant comes from the tournament, and the caller is not a member).
+    const intruder = await request.post('/api/tournament-teams', {
+      headers,
+      data: { tournament: victim.id, name: 'Intruder', representative_email: 'x@e2e.test', representative_phone: '0470000000' },
+    })
+    expect(intruder.status()).toBe(403)
 
     const after = await withDb(async (c) => {
       const t = await c.query(`select name from tournaments where id = $1`, [victim.id])
