@@ -9,5 +9,5 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { slug } = await params
   const auth = await requireTournamentManager(request, slug)
   if (!auth) return unauthorized()
-  return runAction(() => assignRefereesRandomly(auth.payload, slug))
+  return runAction(() => assignRefereesRandomly(auth.payload, auth.tournamentId))
 }

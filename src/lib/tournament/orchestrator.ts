@@ -327,7 +327,7 @@ export async function generateKnockoutPhase(payload: Payload, tournamentId: Id, 
   for (const b of all) {
     const sched = scheduleOf({ id: b.key, phase: b.phase, round: b.round })
     const created = await payload.create({
-    req,
+      req,
       collection: 'tournament-matches',
       data: {
         tournament: tournamentId,
@@ -359,8 +359,7 @@ export async function generateKnockoutPhase(payload: Payload, tournamentId: Id, 
     if (b.homeSourceKey && keyToId.has(b.homeSourceKey)) data.home_source_match = keyToId.get(b.homeSourceKey)
     if (b.awaySourceKey && keyToId.has(b.awaySourceKey)) data.away_source_match = keyToId.get(b.awaySourceKey)
     if (Object.keys(data).length > 0) {
-      await payload.update({
-    req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
+      await payload.update({ req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
     }
   }
 
@@ -368,7 +367,7 @@ export async function generateKnockoutPhase(payload: Payload, tournamentId: Id, 
     const refs = await loadReferees(payload, tournament, req)
     if (refs.length > 0) {
       const finals = await payload.find({
-    req,
+        req,
         collection: 'tournament-matches',
         where: {
           and: [
@@ -443,7 +442,7 @@ export async function generateSingleElim(payload: Payload, tournamentId: Id, req
   for (const b of all) {
     const sched = scheduleOf({ id: b.key, phase: b.phase, round: b.round })
     const created = await payload.create({
-    req,
+      req,
       collection: 'tournament-matches',
       data: {
         tournament: tournamentId,
@@ -473,13 +472,11 @@ export async function generateSingleElim(payload: Payload, tournamentId: Id, req
     if (b.homeSourceKey && keyToId.has(b.homeSourceKey)) data.home_source_match = keyToId.get(b.homeSourceKey)
     if (b.awaySourceKey && keyToId.has(b.awaySourceKey)) data.away_source_match = keyToId.get(b.awaySourceKey)
     if (Object.keys(data).length > 0) {
-      await payload.update({
-    req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
+      await payload.update({ req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
     }
   }
 
-  await payload.update({
-    req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
+  await payload.update({ req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
   return { matches: all.length }
 }
 
@@ -545,7 +542,7 @@ export async function generateDoubleElim(payload: Payload, tournamentId: Id, req
   for (const b of all) {
     const sched = scheduleOf({ id: b.key, phase: b.phase, round: b.round })
     const created = await payload.create({
-    req,
+      req,
       collection: 'tournament-matches',
       data: {
         tournament: tournamentId,
@@ -576,13 +573,11 @@ export async function generateDoubleElim(payload: Payload, tournamentId: Id, req
     if (b.homeSourceKey && keyToId.has(b.homeSourceKey)) data.home_source_match = keyToId.get(b.homeSourceKey)
     if (b.awaySourceKey && keyToId.has(b.awaySourceKey)) data.away_source_match = keyToId.get(b.awaySourceKey)
     if (Object.keys(data).length > 0) {
-      await payload.update({
-    req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
+      await payload.update({ req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
     }
   }
 
-  await payload.update({
-    req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
+  await payload.update({ req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
   return { matches: all.length }
 }
 
@@ -636,8 +631,7 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id, req
   // First round: put every team in one pool so the standings render, go live.
   if (currentRound === 0) {
     for (const t of teamDocs) {
-      await payload.update({
-    req, collection: 'tournament-teams', id: t.id as number, data: { group_label: 'A' } })
+      await payload.update({ req, collection: 'tournament-teams', id: t.id as number, data: { group_label: 'A' } })
     }
   }
 
@@ -647,7 +641,7 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id, req
     if (p.away == null) {
       // Bye: a finished, opponent-less win.
       await payload.create({
-    req,
+        req,
         collection: 'tournament-matches',
         data: {
           tournament: tournamentId,
@@ -661,7 +655,7 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id, req
       })
     } else {
       await payload.create({
-    req,
+        req,
         collection: 'tournament-matches',
         data: {
           tournament: tournamentId,
@@ -679,8 +673,7 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id, req
     }
   }
 
-  await payload.update({
-    req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
+  await payload.update({ req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
   return { round: nextRound, totalRounds }
 }
 
@@ -838,8 +831,16 @@ export async function devSimulate(payload: Payload, slugOrId: Id) {
   return { steps }
 }
 
-/** Resolve a tournament by slug, falling back to numeric id. */
+/**
+ * Resolve a tournament by id, or by slug when the reference is not a number.
+ *
+ * Same rule as `requireTournamentManager`. Looking the slug up first let a numeric reference
+ * land on another organization's tournament whose slug is that number: the guard checked
+ * tournament 2, then the reset or the referee draw acted on the one with slug "2".
+ */
 async function resolveTournament(payload: Payload, slugOrId: Id): Promise<AnyDoc> {
+  const ref = String(slugOrId)
+  if (typeof slugOrId === 'number' || String(Number(ref)) === ref) return loadTournament(payload, Number(ref))
   const bySlug = await payload.find({
     collection: 'tournaments',
     where: { slug: { equals: String(slugOrId) } },
