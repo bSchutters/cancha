@@ -76,7 +76,7 @@ export async function requireTournamentManager(
 export async function requireMatchManager(
   request: NextRequest,
   matchId: string,
-): Promise<{ payload: Payload; user: SessionUser; matchId: number } | null> {
+): Promise<{ payload: Payload; user: SessionUser; matchId: number; tournamentId: number } | null> {
   const auth = await requireManager(request)
   if (!auth) return null
   const { payload, user } = auth
@@ -86,9 +86,11 @@ export async function requireMatchManager(
     const match = (await payload.findByID({ collection: 'tournament-matches', id, depth: 0 })) as {
       id: number
       tenant?: unknown
+      tournament: number | { id: number }
     }
     if (!ownsTenant(user, match.tenant)) return null
-    return { payload, user, matchId: match.id }
+    const tournamentId = typeof match.tournament === 'object' ? match.tournament.id : match.tournament
+    return { payload, user, matchId: match.id, tournamentId }
   } catch {
     return null
   }
@@ -116,6 +118,7 @@ const ERROR_STATUS: Record<string, number> = {
   DUPLICATE_TEAM_NAME: 409,
   REGISTRATION_CLOSED: 409,
   NEXT_MATCH_PLAYED: 409,
+  BUSY: 409,
 }
 
 /** Map an orchestrator action result/throw to a JSON response with the error contract. */
