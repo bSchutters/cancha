@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
+import { actionErrorText } from './action-error'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Dices, CalendarClock, Trophy, RotateCcw, FlaskConical, Sparkles, Loader2, Users, ListChecks, Tv, Eye, EyeOff, Flag } from 'lucide-react'
@@ -133,7 +134,7 @@ export function DashboardClient({ initial, isOwner = false }: { initial: ManageT
         setConfirmReset(false)
         router.refresh()
       } else {
-        toast.error(data?.error?.message ?? tr('product.dash.actionError').replace('{label}', label))
+        toast.error(actionErrorText(data?.error, tr) ?? tr('product.dash.actionError').replace('{label}', label))
       }
     } catch {
       toast.error(tr('product.toast.network'))

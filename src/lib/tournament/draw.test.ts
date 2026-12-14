@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { drawGroups, groupLabel } from './draw'
+import { drawGroups, groupLabel, maxGroupsFor, minGroupSizeFor, MIN_GROUP_SIZE } from './draw'
 import { makeRng } from './rng'
 import type { TeamRef } from './types'
 
@@ -27,6 +27,21 @@ describe('drawGroups', () => {
     const a = drawGroups(makeTeams(12), 3, makeRng(99))
     const b = drawGroups(makeTeams(12), 3, makeRng(99))
     expect(a).toEqual(b)
+  })
+
+  it('never makes a pool under 3: refuses 11 teams in 4 pools, accepts 12', () => {
+    expect(MIN_GROUP_SIZE).toBe(3)
+    expect(() => drawGroups(makeTeams(11), 4, makeRng(1))).toThrow()
+    expect(drawGroups(makeTeams(12), 4, makeRng(1)).map((g) => g.teams.length)).toEqual([3, 3, 3, 3])
+  })
+
+  it('pool formats need 3 teams a group, elimination and swiss formats 2', () => {
+    expect(['groups_ko', 'league', undefined].map(minGroupSizeFor)).toEqual([3, 3, 3])
+    expect(['single_elim', 'double_elim', 'swiss'].map(minGroupSizeFor)).toEqual([2, 2, 2])
+  })
+
+  it('maxGroupsFor gives the most pools of at least 3', () => {
+    expect([0, 2, 3, 7, 8, 9, 16].map(maxGroupsFor)).toEqual([0, 0, 1, 2, 2, 3, 5])
   })
 
   it('throws when there are fewer teams than groups', () => {

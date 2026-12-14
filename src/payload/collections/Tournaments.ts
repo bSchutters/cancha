@@ -1,4 +1,8 @@
 import type { CollectionConfig } from 'payload'
+import { number } from 'payload/shared'
+import { minGroupSizeFor } from '@/lib/tournament/draw'
+import { makeT } from '@/i18n'
+import { isLocale } from '@/i18n/config'
 import { isAdmin, isAdminOrManager, isAdminField } from '../access'
 import { revalidateAfterChangeDynamic, revalidateAfterDeleteDynamic } from '../hooks/revalidateCache'
 import { LOCALES, LOCALE_LABELS, DEFAULT_LOCALE } from '@/i18n/config'
@@ -182,6 +186,17 @@ export const Tournaments: CollectionConfig = {
           defaultValue: 4,
           min: 2,
           label: 'Équipes par poule (cible)',
+          // A pool of 2 is one match a team: formats with pools need 3 (minGroupSizeFor).
+          validate: (...[value, options]: Parameters<typeof number>) => {
+            const base = number(value, options)
+            if (base !== true) return base
+            const sibling = options.siblingData as { format?: string } | undefined
+            if (typeof value === 'number' && value < minGroupSizeFor(sibling?.format ?? 'groups_ko')) {
+              const lang = options.req?.i18n?.language
+              return makeT(isLocale(lang) ? lang : DEFAULT_LOCALE)('product.cfg.err.minGroupSize')
+            }
+            return true
+          },
         },
         {
           name: 'qualifiers_per_group',
