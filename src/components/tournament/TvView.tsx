@@ -13,6 +13,7 @@ import { useTournamentLive } from './useTournamentLive'
 import { BracketView } from './BracketView'
 import { toBracketView } from './Bracket'
 import { ForecastBar } from './MatchList'
+import { hidePoolsUntilReveal } from '@/lib/tournament/public-visibility'
 
 const ROTATE_MS = 12000
 
@@ -420,7 +421,9 @@ export function TvView({
   org?: { name: string; logoUrl: string | null }
 }) {
   const t = useT()
-  const data = useTournamentLive(slug, initial, 15000)
+  const live = useTournamentLive(slug, initial, 15000)
+  // A public screen: no panel may show the pools before the TV reveal (the draw screen has its own page).
+  const data = useMemo(() => hidePoolsUntilReveal(live), [live])
   const viewsKey = views?.join(',') ?? ''
 
   const panels = useMemo(() => {

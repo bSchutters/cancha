@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { publicVisibility } from './public-visibility'
+import { hidePoolsUntilReveal, publicVisibility } from './public-visibility'
 import type { PublicMatch, PublicGroup } from './public-view'
 
 const groups = [{ label: 'A', standings: [] }] as PublicGroup[]
@@ -44,5 +44,25 @@ describe('publicVisibility', () => {
 
   it('has no group calendar without group matches', () => {
     expect(publicVisibility({ status: 'live', drawRevealed: true, groups, groupMatches: [] }).hasGroupCalendar).toBe(false)
+  })
+})
+
+describe('hidePoolsUntilReveal', () => {
+  const ko = { id: 9, phase: 'knockout' } as unknown as PublicMatch
+  const group = { id: 1, phase: 'group', groupLabel: 'A' } as unknown as PublicMatch
+  const base = { groups, groupMatches: [group], programme: [group, ko] }
+
+  it('drops pools, group matches and their programme slots before the reveal', () => {
+    const hidden = hidePoolsUntilReveal({ ...base, status: 'draw_done', drawRevealed: false })
+    expect(hidden.groups).toEqual([])
+    expect(hidden.groupMatches).toEqual([])
+    expect(hidden.programme).toEqual([ko])
+  })
+
+  it('leaves the data untouched once revealed or live', () => {
+    const revealed = { ...base, status: 'draw_done', drawRevealed: true }
+    expect(hidePoolsUntilReveal(revealed)).toBe(revealed)
+    const live = { ...base, status: 'live', drawRevealed: false }
+    expect(hidePoolsUntilReveal(live)).toBe(live)
   })
 })

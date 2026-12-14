@@ -15,3 +15,17 @@ export function publicVisibility(data: Visible) {
     hasGroupCalendar: poolsRevealed && data.groupMatches.length > 0,
   }
 }
+
+/**
+ * The same rule for screens that render whole panels (the TV): before the reveal, drop the pools,
+ * the group matches and their place in the programme, so no panel can show them.
+ */
+export function hidePoolsUntilReveal<T extends Visible & Pick<PublicTournament, 'programme'>>(data: T): T {
+  if (publicVisibility(data).poolsRevealed) return data
+  return {
+    ...data,
+    groups: [],
+    groupMatches: [],
+    programme: data.programme.filter((m) => m.phase !== 'group'),
+  }
+}
