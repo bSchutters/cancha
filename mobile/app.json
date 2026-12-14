@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "Cancha Live",
+    "slug": "cancha-live",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "platforms": ["ios", "android", "web"],
+    "web": { "bundler": "metro" },
+    "extra": { "apiBaseUrl": "https://cancha.be" }
+  }
+}
