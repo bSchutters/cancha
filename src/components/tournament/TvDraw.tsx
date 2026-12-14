@@ -85,9 +85,10 @@ export function TvDraw({
     router.push(`/${locale}/${slug}/tv`)
   }, [initial.id, router, slug, locale])
 
+  // From the page, not the live poll: the public API withholds the pools until the reveal.
   const pools: Pool[] = useMemo(
     () =>
-      data.groups.map((g) => ({
+      initial.groups.map((g) => ({
         label: g.label,
         teams: g.standings.map((s) => ({
           id: String(s.teamId),
@@ -95,7 +96,7 @@ export function TvDraw({
           logoUrl: s.logoUrl,
         })),
       })),
-    [data.groups],
+    [initial.groups],
   )
 
   // Lockstep reveal order: one team per pool, round by round (A1, B1, C1, D1, A2…).
@@ -120,6 +121,14 @@ export function TvDraw({
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
   const [flickerTeam, setFlickerTeam] = useState<DrawTeam | null>(null)
   const [settled, setSettled] = useState(false)
+
+  // The poll never carries the pools before the reveal, so when it sees the draw status move
+  // (draw made, or reset and redrawn) the server page is re-rendered for a fresh `initial`.
+  useEffect(() => {
+    if (phase === 'idle' && data.status !== initial.status) router.refresh()
+  }, [data.status, initial.status, phase, router])
+  // Drawn but withheld: this screen has no organiser session, so it cannot run the reveal.
+  const organiserOnly = !drawn && data.status === 'draw_done' && !data.drawRevealed
 
   // Invalidates any in-flight ceremony loop on replay/unmount.
   const runIdRef = useRef(0)
@@ -246,7 +255,11 @@ export function TvDraw({
 
       {/* Center stage */}
       <div className="relative mb-8 flex h-44 items-center justify-center">
-        {!drawn && <p className="text-3xl text-muted-foreground">{t('product.draw.waiting')}</p>}
+        {!drawn && (
+          <p className="text-3xl text-muted-foreground">
+            {t(organiserOnly ? 'product.draw.organiserOnly' : 'product.draw.waiting')}
+          </p>
+        )}
 
         {drawn && phase === 'idle' && (
           <Button

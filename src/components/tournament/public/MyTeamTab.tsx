@@ -63,7 +63,9 @@ export function MyTeamTab({
 }) {
   const t = useT()
   const team = data.teams.find((tm) => String(tm.id) === teamId)
-  const allMatches = [...data.groupMatches, ...data.knockoutMatches, ...data.classificationMatches].filter(
+  // Before the TV reveal, a group match would give the pool away (its label and the opponent).
+  const groupMatches = poolsRevealed ? data.groupMatches : []
+  const allMatches = [...groupMatches, ...data.knockoutMatches, ...data.classificationMatches].filter(
     (m) => String(m.homeTeamId) === teamId || String(m.awayTeamId) === teamId,
   )
   const next = allMatches

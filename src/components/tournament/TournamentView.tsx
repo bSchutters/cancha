@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useT } from '@/i18n/use-t'
 import type { PublicTournament } from '@/lib/tournament/public-view'
+import { publicVisibility } from '@/lib/tournament/public-visibility'
 import { useTournamentLive } from './useTournamentLive'
 import { GroupStandings } from './GroupStandings'
 import { MatchesByRound, MatchesByLabel, MatchCard } from './MatchList'
@@ -36,12 +37,8 @@ export function TournamentView({
   const [followed, setFollowed] = useFollowedTeam(slug)
   const [pickerOpen, setPickerOpen] = useState(false)
 
-  // Right after the draw, pools stay hidden from the public until revealed
-  // (so the TV reveal ceremony isn't spoiled). Always shown once live/finished.
-  const poolsRevealed = data.status !== 'draw_done' || data.drawRevealed
-  const hasGroups = data.groups.length > 0 && poolsRevealed
+  const { poolsRevealed, hasGroups, hasGroupCalendar } = publicVisibility(data)
   const hasKnockout = data.knockoutMatches.length > 0
-  const hasGroupCalendar = data.groupMatches.length > 0
   const finalsCalendar = [...data.knockoutMatches, ...data.classificationMatches]
   const hasAnyCalendar = hasGroupCalendar || finalsCalendar.length > 0
   const isLanding = data.status === 'registration' || data.status === 'registration_closed'

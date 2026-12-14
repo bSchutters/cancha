@@ -14,7 +14,8 @@ import { TournamentError } from './orchestrator'
  * `requireTournamentManager` / `requireMatchManager` instead.
  */
 export async function requireManager(
-  request: NextRequest,
+  // Only the headers are read, so a server page can pass `{ headers: await headers() }`.
+  request: Pick<NextRequest, 'headers'>,
 ): Promise<{ payload: Payload; user: SessionUser } | null> {
   try {
     const payload = await getPayloadClient()
@@ -48,7 +49,7 @@ function ownsTenant(user: SessionUser, tenant: unknown): boolean {
  * `ref` is either the numeric id or the slug (routes use both).
  */
 export async function requireTournamentManager(
-  request: NextRequest,
+  request: Pick<NextRequest, 'headers'>,
   ref: string,
 ): Promise<{ payload: Payload; user: SessionUser; tournamentId: number } | null> {
   const auth = await requireManager(request)
