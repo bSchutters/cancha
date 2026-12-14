@@ -219,5 +219,6 @@ export function toPublicMatch(m: DemoMatch, teams: DemoTeam[]): PublicMatch {
     penaltyAway: null,
     refereeName: null,
     status: finished ? 'finished' : 'scheduled',
+    forecast: null,
   }
 }

@@ -29,6 +29,7 @@ export const DEMO_GROUP_MATCHES: PublicMatch[] = [
     penaltyAway: null,
     refereeName: null,
     status: 'finished',
+    forecast: null,
   },
   {
     id: 'B1',
@@ -54,5 +55,6 @@ export const DEMO_GROUP_MATCHES: PublicMatch[] = [
     penaltyAway: null,
     refereeName: null,
     status: 'finished',
+    forecast: null,
   },
 ]

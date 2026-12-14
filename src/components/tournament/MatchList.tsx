@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { useT } from '@/i18n/use-t'
 import { localizeBracketLabel, localizeFeederName } from '@/lib/tournament/bracket-label'
 import type { PublicMatch } from '@/lib/tournament/public-view'
+import { toPercents, type MatchForecast } from '@/lib/tournament/match-forecast'
 
 function TeamLine({
   name,
@@ -36,6 +37,45 @@ function TeamLine({
         )}
       </span>
       <span className="shrink-0 tabular-nums">{score ?? '-'}</span>
+    </div>
+  )
+}
+
+function ForecastBar({ match, forecast }: { match: PublicMatch; forecast: MatchForecast }) {
+  const t = useT()
+  const p = toPercents(forecast)
+  const low = forecast.confidence === 'low'
+  const segments = [
+    { key: 'home', value: p.home, tone: low ? 'bg-muted-foreground/40' : 'bg-primary' },
+    { key: 'draw', value: p.draw, tone: 'bg-muted-foreground/25' },
+    { key: 'away', value: p.away, tone: low ? 'bg-muted-foreground/15' : 'bg-primary/40' },
+  ].filter((s) => s.value > 0)
+  return (
+    <div className={cn('mt-2 border-t border-border pt-2 text-xs', low && 'text-muted-foreground')}>
+      <p className="mb-1 flex items-baseline justify-between gap-2 text-muted-foreground">
+        <span>{t(match.phase === 'group' ? 'product.match.forecast' : 'product.match.forecastAdvance')}</span>
+        {low && <span className="italic">{t('product.match.forecastLow')}</span>}
+      </p>
+      <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
+        {segments.map((s) => (
+          <span key={s.key} className={s.tone} style={{ width: `${s.value}%` }} />
+        ))}
+      </div>
+      <div className="mt-1 flex items-center justify-between gap-2 tabular-nums">
+        <span className="flex min-w-0 gap-1">
+          <span className="truncate">{match.homeName}</span>
+          <span className="shrink-0 font-semibold">{p.home}%</span>
+        </span>
+        {p.draw > 0 && (
+          <span className="shrink-0">
+            {t('product.match.forecastDraw')} <span className="font-semibold">{p.draw}%</span>
+          </span>
+        )}
+        <span className="flex min-w-0 flex-row-reverse gap-1">
+          <span className="truncate">{match.awayName}</span>
+          <span className="shrink-0 font-semibold">{p.away}%</span>
+        </span>
+      </div>
     </div>
   )
 }
@@ -89,6 +129,7 @@ export function MatchCard({ match, showMeta = true }: { match: PublicMatch; show
           ))}
         </p>
       )}
+      {!finished && match.forecast && <ForecastBar match={match} forecast={match.forecast} />}
       {match.refereeName && (
         <p className="mt-1 text-xs text-muted-foreground">
           {t('product.match.referee')} : {match.refereeName}

@@ -7,6 +7,7 @@ import { buildMatchCodes, buildFeederNames } from './match-code'
 import { computeFinalRanking } from './final-ranking'
 import { rankAll, type RankingDepth } from './bracket'
 import { safeExternalUrl } from './safe-url'
+import { forecastMatches, type MatchForecast } from './match-forecast'
 import type { BracketMatch, Id, MatchResult, QualifiedTeam, TeamRef, TournamentFormat } from './types'
 import { DEFAULT_TEAM_LOGO } from './constants'
 
@@ -58,6 +59,8 @@ export interface PublicMatch {
   penaltyAway: number | null
   refereeName: string | null
   status: 'scheduled' | 'finished'
+  /** Upcoming match with both teams known: win probability computed on read, never stored. */
+  forecast: MatchForecast | null
 }
 
 export interface PublicGroup {
@@ -296,6 +299,7 @@ export async function buildPublicTournament(
     penaltyAway: typeof m.penalty_away === 'number' ? m.penalty_away : null,
     refereeName: m.referee && typeof m.referee === 'object' ? (m.referee.name ?? null) : null,
     status: m.status === 'finished' ? 'finished' : 'scheduled',
+    forecast: null,
     }
   }
 
@@ -391,6 +395,10 @@ export async function buildPublicTournament(
   const publicGroup = groupMatches.map(toPublicMatch).sort(sortMatches)
   const publicKo = knockoutMatches.map(toPublicMatch)
   const publicCl = classifMatches.map(toPublicMatch)
+  const forecasts = forecastMatches([...publicGroup, ...publicKo, ...publicCl], {
+    sport: t.sport,
+    groupOf: new Map(teams.filter((tm) => tm.group_label).map((tm) => [tm.id as Id, tm.group_label as string])),
+  })
   const codeOf = buildMatchCodes([...publicGroup, ...publicKo, ...publicCl])
   const feeders = buildFeederNames(
     [...knockoutMatches, ...classifMatches].map((m) => ({
@@ -407,6 +415,7 @@ export async function buildPublicTournament(
     return {
       ...m,
       code: codeOf.get(m.id) ?? '',
+      forecast: forecasts.get(m.id) ?? null,
       homeName: m.homeTeamId == null && m.homeName == null && f?.home ? f.home : m.homeName,
       awayName: m.awayTeamId == null && m.awayName == null && f?.away ? f.away : m.awayName,
     }
@@ -447,6 +456,7 @@ export async function buildPublicTournament(
       penaltyAway: null,
       refereeName: null,
       status: 'scheduled' as const,
+      forecast: null,
     }
   })
   const projCodeOf = buildMatchCodes(projectedBase)
