@@ -2,6 +2,7 @@ import type { Payload, PayloadRequest } from 'payload'
 import { sql } from '@payloadcms/db-postgres'
 import type { Id } from './types'
 import { TournamentError } from './orchestrator'
+import { revalidateTags, TAGS_AFTER_COMMIT } from '../../payload/hooks/revalidateCache'
 
 // First key of this app's advisory locks, so a tournament never shares a lock with another use.
 const LOCK_NAMESPACE = 7341
@@ -66,13 +67,15 @@ export async function withTournamentTransaction<T>(
     if (!(await lockTournament(payload, transactionID, tournamentId))) {
       throw new Error('The transaction has no database session to lock')
     }
-    const result = await fn({ transactionID })
+    const afterCommit = new Set<string>()
+    const result = await fn({ transactionID, context: { [TAGS_AFTER_COMMIT]: afterCommit } })
     // A Payload operation that failed inside fn rolls the whole transaction back, even when its
     // caller caught the error. Committing would then report a success for writes that are gone.
     if (!(payload.db as unknown as { sessions?: Record<string, unknown> }).sessions?.[String(transactionID)]) {
       throw new Error('The transaction was rolled back by a failed operation inside it')
     }
     await payload.db.commitTransaction(transactionID)
+    revalidateTags(afterCommit)
     return result
   } catch (err) {
     await payload.db.rollbackTransaction(transactionID).catch(() => undefined)

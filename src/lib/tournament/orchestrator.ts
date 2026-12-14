@@ -34,11 +34,10 @@ export class TournamentError extends Error {
 type AnyDoc = Record<string, any>
 
 async function loadTournament(payload: Payload, id: Id, req?: TxReq): Promise<AnyDoc> {
-  try {
-    return await payload.findByID({ collection: 'tournaments', id: id as number, req })
-  } catch {
-    throw new TournamentError('NOT_FOUND', 'Tournoi introuvable')
-  }
+  // disableErrors: only a missing tournament is NOT_FOUND; a database error stays an error.
+  const tournament = await payload.findByID({ collection: 'tournaments', id: id as number, req, disableErrors: true })
+  if (!tournament) throw new TournamentError('NOT_FOUND', 'Tournoi introuvable')
+  return tournament as AnyDoc
 }
 
 async function confirmedTeams(payload: Payload, tournamentId: Id, req?: TxReq): Promise<AnyDoc[]> {
@@ -958,11 +957,10 @@ function assertScore(value: unknown, label: string): number {
 }
 
 async function loadMatch(payload: Payload, matchId: Id, req?: TxReq): Promise<AnyDoc> {
-  try {
-    return await payload.findByID({ collection: 'tournament-matches', id: matchId as number, depth: 0, req })
-  } catch {
-    throw new TournamentError('NOT_FOUND', 'Match introuvable')
-  }
+  // disableErrors: only a missing match is NOT_FOUND; a database error stays an error.
+  const match = await payload.findByID({ collection: 'tournament-matches', id: matchId as number, depth: 0, req, disableErrors: true })
+  if (!match) throw new TournamentError('NOT_FOUND', 'Match introuvable')
+  return match as AnyDoc
 }
 
 /** Enter (or correct) a match score. Hooks handle bracket propagation + cache. */
@@ -1054,17 +1052,14 @@ async function onwardMatches(payload: Payload, match: AnyDoc, req?: TxReq): Prom
     { id: idOf(match.next_match), slot: match.next_slot },
     { id: idOf(match.loser_next_match), slot: match.loser_next_slot },
   ].filter((l): l is { id: Id; slot: Side } => l.id != null && (l.slot === 'home' || l.slot === 'away'))
-  const found = await Promise.all(
-    links.map(async (l) => {
-      try {
-        const doc = (await payload.findByID({ collection: 'tournament-matches', id: l.id as number, depth: 0, req })) as AnyDoc
-        return { ...l, doc }
-      } catch {
-        return null
-      }
-    }),
-  )
-  return found.filter((o): o is Onward => o !== null)
+  // One after the other: inside a transaction both reads share one connection. disableErrors,
+  // not try/catch: a thrown findByID rolls back the caller's transaction even once caught.
+  const found: Onward[] = []
+  for (const l of links) {
+    const doc = await payload.findByID({ collection: 'tournament-matches', id: l.id as number, depth: 0, req, disableErrors: true })
+    if (doc) found.push({ ...l, doc: doc as AnyDoc })
+  }
+  return found
 }
 
 function refuseIfOnwardPlayed(onward: Onward[]) {

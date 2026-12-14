@@ -68,7 +68,7 @@ describe('registerTeam capacity', () => {
     const { payload, events, reqs } = setup({ id: 1, slug: 'cup', status: 'registration', num_groups: 2, group_size: 4 })
     await registerTeam(payload, 'cup', form('Alpha'))
     expect(events).toEqual(['begin:tx1', 'lock:tx1:1', 'locked:tx1:1', 'commit:tx1'])
-    expect(reqs).toEqual([{ transactionID: 'tx1' }, { transactionID: 'tx1' }])
+    expect(reqs.map((r) => (r as { transactionID?: string }).transactionID)).toEqual(['tx1', 'tx1'])
   })
 
   it('rolls back and creates nothing once registration is over', async () => {

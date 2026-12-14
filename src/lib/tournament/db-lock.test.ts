@@ -1,4 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+
+const revalidated: string[] = []
+vi.mock('next/cache', () => ({ revalidateTag: (tag: string) => revalidated.push(tag) }))
 import type { Payload } from 'payload'
 import { lockTournament, withTournamentTransaction } from './db-lock'
 import { fakeTxDb } from './fake-tx-payload'
@@ -19,6 +22,17 @@ describe('withTournamentTransaction', () => {
     })
     expect(result).toBe('ok')
     expect(events).toEqual(['begin:tx1', 'lock:tx1:7', 'locked:tx1:7', 'fn:tx1', 'commit:tx1'])
+  })
+
+  it('purges again, after the commit, the cache tags written inside the transaction', async () => {
+    const { payload } = setup()
+    const seen: string[] = []
+    await withTournamentTransaction(payload, 7, async (req) => {
+      ;(req.context?.revalidateAfterCommit as Set<string>).add('tournament-cup')
+      seen.push('fn')
+    })
+    expect(revalidated).toContain('tournament-cup')
+    expect(seen).toEqual(['fn'])
   })
 
   it('rolls back and rethrows when fn fails', async () => {

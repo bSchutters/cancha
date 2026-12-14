@@ -10,8 +10,10 @@ function fakePayload(docs: Doc[]) {
   const byId = new Map(docs.map((d) => [d.id, { ...d }]))
   const updates: { id: number; data: Doc }[] = []
   const payload = {
-    findByID: async ({ id }: { id: number }) => {
+    // Like Payload: an unknown id throws, unless disableErrors asks for null instead.
+    findByID: async ({ id, disableErrors }: { id: number; disableErrors?: boolean }) => {
       const d = byId.get(id)
+      if (!d && disableErrors) return null
       if (!d) throw new Error('not found')
       return { ...d }
     },
