@@ -41,38 +41,83 @@ function TeamLine({
   )
 }
 
-function ForecastBar({ match, forecast }: { match: PublicMatch; forecast: MatchForecast }) {
+const FORECAST_SIZES = {
+  card: { box: 'mt-2 pt-2 text-xs', bar: 'h-1.5', gap: 'mt-1' },
+  // The TV is read from across the room: bigger type and a thicker bar; names are already shown.
+  tv: { box: 'mt-4 pt-4 text-2xl', bar: 'h-3', gap: 'mt-2' },
+} as const
+
+type ForecastVariant = keyof typeof FORECAST_SIZES | 'tvCompact'
+
+function forecastSegments(p: { home: number; draw: number; away: number }, low: boolean) {
+  // A rough estimate keeps both sides the same grey, so it never looks like a favourite.
+  return [
+    { key: 'home', value: p.home, tone: low ? 'bg-muted-foreground/35' : 'bg-primary' },
+    { key: 'draw', value: p.draw, tone: low ? 'bg-muted-foreground/15' : 'bg-muted-foreground/25' },
+    { key: 'away', value: p.away, tone: low ? 'bg-muted-foreground/35' : 'bg-primary/40' },
+  ].filter((s) => s.value > 0)
+}
+
+function SegmentBar({ segments, className }: { segments: ReturnType<typeof forecastSegments>; className: string }) {
+  return (
+    <div className={cn('flex gap-0.5 overflow-hidden rounded-full', className)} aria-hidden>
+      {segments.map((s) => (
+        <span key={s.key} className={s.tone} style={{ width: `${s.value}%` }} />
+      ))}
+    </div>
+  )
+}
+
+/** Win (or advance) probability of an upcoming match, greyed when the estimate is rough. */
+export function ForecastBar({
+  match,
+  forecast,
+  variant = 'card',
+}: {
+  match: PublicMatch
+  forecast: MatchForecast
+  variant?: ForecastVariant
+}) {
   const t = useT()
   const p = toPercents(forecast)
   const low = forecast.confidence === 'low'
-  const segments = [
-    { key: 'home', value: p.home, tone: low ? 'bg-muted-foreground/40' : 'bg-primary' },
-    { key: 'draw', value: p.draw, tone: 'bg-muted-foreground/25' },
-    { key: 'away', value: p.away, tone: low ? 'bg-muted-foreground/15' : 'bg-primary/40' },
-  ].filter((s) => s.value > 0)
+  const segments = forecastSegments(p, low)
+  const drawText = p.draw > 0 && (
+    <span className="shrink-0">
+      {t('product.match.forecastDraw')} <span className="font-semibold">{p.draw}%</span>
+    </span>
+  )
+
+  // Three courts or more share the TV: one line per match, the title sits in the panel header.
+  if (variant === 'tvCompact') {
+    return (
+      <div className={cn('flex items-center gap-4 text-2xl tabular-nums', low && 'text-muted-foreground')}>
+        <span className="shrink-0 font-semibold">{p.home}%</span>
+        <SegmentBar segments={segments} className="h-2.5 flex-1" />
+        {drawText}
+        <span className="shrink-0 font-semibold">{p.away}%</span>
+        {low && <span className="shrink-0 text-lg italic">{t('product.match.forecastLow')}</span>}
+      </div>
+    )
+  }
+
+  const size = FORECAST_SIZES[variant]
+  const withNames = variant === 'card'
   return (
-    <div className={cn('mt-2 border-t border-border pt-2 text-xs', low && 'text-muted-foreground')}>
+    <div className={cn('border-t border-border', size.box, low && 'text-muted-foreground')}>
       <p className="mb-1 flex items-baseline justify-between gap-2 text-muted-foreground">
         <span>{t(match.phase === 'group' ? 'product.match.forecast' : 'product.match.forecastAdvance')}</span>
         {low && <span className="italic">{t('product.match.forecastLow')}</span>}
       </p>
-      <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
-        {segments.map((s) => (
-          <span key={s.key} className={s.tone} style={{ width: `${s.value}%` }} />
-        ))}
-      </div>
-      <div className="mt-1 flex items-center justify-between gap-2 tabular-nums">
+      <SegmentBar segments={segments} className={size.bar} />
+      <div className={cn('flex items-center justify-between gap-2 tabular-nums', size.gap)}>
         <span className="flex min-w-0 gap-1">
-          <span className="truncate">{match.homeName}</span>
+          {withNames && <span className="truncate">{match.homeName}</span>}
           <span className="shrink-0 font-semibold">{p.home}%</span>
         </span>
-        {p.draw > 0 && (
-          <span className="shrink-0">
-            {t('product.match.forecastDraw')} <span className="font-semibold">{p.draw}%</span>
-          </span>
-        )}
+        {drawText}
         <span className="flex min-w-0 flex-row-reverse gap-1">
-          <span className="truncate">{match.awayName}</span>
+          {withNames && <span className="truncate">{match.awayName}</span>}
           <span className="shrink-0 font-semibold">{p.away}%</span>
         </span>
       </div>

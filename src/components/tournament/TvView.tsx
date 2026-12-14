@@ -12,6 +12,7 @@ import type { PublicMatch, PublicTournament } from '@/lib/tournament/public-view
 import { useTournamentLive } from './useTournamentLive'
 import { BracketView } from './BracketView'
 import { toBracketView } from './Bracket'
+import { ForecastBar } from './MatchList'
 
 const ROTATE_MS = 12000
 
@@ -105,22 +106,28 @@ function CurrentMatchesPanel({ data }: { data: PublicTournament }) {
   const nameSize = big ? 'text-5xl' : 'text-4xl'
   const logoSize = big ? 'h-16 w-16' : 'h-12 w-12'
   const midSize = big ? 'text-5xl' : 'text-4xl'
+  // Past 3 courts the screen has no room left for a forecast line under each match.
+  const showForecast = n <= 3 && slot.matches.some((m) => m.forecast)
+  const forecastTitle = slot.matches[0]?.phase === 'group' ? 'product.match.forecast' : 'product.match.forecastAdvance'
+  // The compact line has no title of its own: it goes once in the panel header.
+  const meta = [slot.label, ...(slot.time ? [slot.time] : []), ...(showForecast && !big ? [t(forecastTitle)] : [])]
 
   return (
     <div className="flex h-full flex-col">
-      <PanelHeader title={t('product.tv.upcomingMatches')} meta={[slot.label, ...(slot.time ? [slot.time] : [])]} />
-      <div className="flex flex-1 flex-col justify-center gap-4">
+      <PanelHeader title={t('product.tv.upcomingMatches')} meta={meta} />
+      <div className="flex min-h-0 flex-1 flex-col justify-center-safe gap-4">
         {slot.matches.map((m) => {
           const decided = m.status === 'finished' && m.scoreHome != null && m.scoreAway != null
           const homeWin = decided && (m.scoreHome! > m.scoreAway! || m.penaltyWinner === 'home')
           const awayWin = decided && (m.scoreAway! > m.scoreHome! || m.penaltyWinner === 'away')
+          const forecast = showForecast && !decided ? m.forecast : null
           return (
             <div
               key={String(m.id)}
-              className="grid grid-cols-[7rem_1fr_auto_1fr] items-center gap-6 rounded-lg border border-border bg-card px-8 py-6"
+              className="grid grid-cols-[7rem_1fr_auto_1fr] items-center gap-x-6 gap-y-3 rounded-lg border border-border bg-card px-8 py-6"
             >
               {/* Code + court + time block */}
-              <div className="border-r border-border pr-6">
+              <div className={cn('self-stretch border-r border-border pr-6', forecast && 'row-span-2')}>
                 {m.code && <p className="text-sm font-bold uppercase text-muted-foreground">{m.code}</p>}
                 <p className="text-2xl font-extrabold text-primary">
                   {m.court != null ? `T${m.court}` : ''}
@@ -141,6 +148,11 @@ function CurrentMatchesPanel({ data }: { data: PublicTournament }) {
                 </span>
               )}
               <ScoreboardTeam name={localizeFeederName(m.awayName, t)} logo={m.awayLogoUrl} side="away" nameSize={nameSize} logoSize={logoSize} winner={awayWin} />
+              {forecast && (
+                <div className="col-span-3 col-start-2">
+                  <ForecastBar match={m} forecast={forecast} variant={big ? 'tv' : 'tvCompact'} />
+                </div>
+              )}
             </div>
           )
         })}
