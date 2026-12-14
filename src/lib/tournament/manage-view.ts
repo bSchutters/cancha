@@ -155,7 +155,8 @@ export async function buildManageTournament(
   slug: string,
 ): Promise<ManageTournament | null> {
   // Tenant isolation: a manager can only load their own organizations' tournament
-  // (a super-admin is not scoped). Slug uniqueness is per-tenant, so we filter on both.
+  // (a super-admin is not scoped). Slugs are unique platform-wide today; filtering on both
+  // keeps this right if they become unique per tenant.
   // `null` means super-admin (unrestricted); an EMPTY list means a manager with no
   // organization, who must see nothing rather than everything.
   const tenantIds = getUserTenantIds(await getSessionUser())

@@ -1,4 +1,5 @@
 import type { CollectionAfterChangeHook } from 'payload'
+import { lockTournament } from '../../lib/tournament/db-lock'
 
 const ACTIVE = ['pending', 'confirmed']
 
@@ -13,6 +14,9 @@ const idOf = (rel: any): number | null => (rel && typeof rel === 'object' ? rel.
  *
  * Runs only when a team is created or its registration_status changes, so the
  * draw (group_label updates) doesn't trigger it.
+ *
+ * Every call passes `req`: inside a registration's transaction the count must see the team
+ * just inserted (not yet committed), and the auto-close must commit or roll back with it.
  */
 export const registrationCapacity: CollectionAfterChangeHook = async ({ doc, previousDoc, operation, req }) => {
   const statusChanged = previousDoc?.registration_status !== doc.registration_status
@@ -21,7 +25,13 @@ export const registrationCapacity: CollectionAfterChangeHook = async ({ doc, pre
   const tournamentId = idOf(doc.tournament)
   if (!tournamentId) return doc
 
-  const t = await req.payload.findByID({ collection: 'tournaments', id: tournamentId, depth: 0 }).catch(() => null)
+  // An organiser's status change (REST, its own transaction) and a public registration must
+  // not count the roster at the same time: both take the tournament's lock. A registration
+  // already holds it, and taking it again in the same transaction does not wait.
+  await lockTournament(req.payload, req.transactionID, tournamentId)
+
+  // disableErrors: a thrown findByID would roll back the caller's whole transaction.
+  const t = await req.payload.findByID({ collection: 'tournaments', id: tournamentId, depth: 0, req, disableErrors: true })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const tournament = t as any
   if (!tournament) return doc
@@ -36,6 +46,7 @@ export const registrationCapacity: CollectionAfterChangeHook = async ({ doc, pre
       where: {
         and: [{ tournament: { equals: tournamentId } }, { registration_status: { in: ACTIVE } }],
       },
+      req,
     })
     return r.totalDocs
   }
@@ -51,6 +62,7 @@ export const registrationCapacity: CollectionAfterChangeHook = async ({ doc, pre
       sort: 'createdAt',
       limit: 1,
       depth: 0,
+      req,
     })
     const next = wl.docs[0]
     if (next) {
@@ -59,6 +71,7 @@ export const registrationCapacity: CollectionAfterChangeHook = async ({ doc, pre
         id: next.id,
         overrideAccess: true,
         data: { registration_status: 'pending' },
+        req,
       })
     }
   }
@@ -70,6 +83,7 @@ export const registrationCapacity: CollectionAfterChangeHook = async ({ doc, pre
       id: tournamentId,
       overrideAccess: true,
       data: { status: 'registration_closed' },
+      req,
     })
   }
 

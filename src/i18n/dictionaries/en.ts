@@ -977,6 +977,8 @@ export const en: Dictionary = {
   "product.results.tab.fairplay": "Fair-play",
   "product.results.tab.final": "Final ranking",
   "product.scores.resetError": "Error while resetting",
+  "product.scores.clearBlocked": "The next match already has a score. Clear that one first, then this one.",
+  "product.scores.winnerChangeBlocked": "This score changes the winner, but the next match already has a score. Clear that one first.",
   "product.scores.enterBoth": "Enter both scores",
   "product.scores.penaltyDecisive": "Penalties: enter a decisive score (no tie)",
   "product.scores.set": "Set",

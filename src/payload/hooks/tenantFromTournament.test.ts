@@ -8,9 +8,11 @@ const managerOf = (...tenants: number[]) => ({ id: 1, role: 'manager', tenants: 
 
 /** Tournament 10 belongs to organization 1, tournament 20 to organization 2. */
 function run(data: Record<string, unknown>, opts: { user?: unknown; originalDoc?: Record<string, unknown> } = {}) {
-  const findByID = vi.fn(async ({ id }: { id: number }) => {
+  // Like Payload: an unknown id throws, unless disableErrors asks for null instead.
+  const findByID = vi.fn(async ({ id, disableErrors }: { id: number; disableErrors?: boolean }) => {
     if (id === 10) return { id, tenant: 1 }
     if (id === 20) return { id, tenant: { id: 2 } }
+    if (disableErrors) return null
     throw new Error('not found')
   })
   const req = { user: opts.user ?? null, payload: { findByID } }

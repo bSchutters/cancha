@@ -9,6 +9,7 @@ import { pairSwissRound, type SwissMatchResult } from './swiss'
 import { rankAll, generateKnockout, type RankingDepth } from './bracket'
 import { generateDoubleElim as buildDoubleElim, isPowerOfTwo } from './double-elim'
 import { refereePoolWhere } from './referees'
+import type { TxReq } from './db-lock'
 import type {
   CourtConfig,
   DrawnGroup,
@@ -32,15 +33,14 @@ export class TournamentError extends Error {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyDoc = Record<string, any>
 
-async function loadTournament(payload: Payload, id: Id): Promise<AnyDoc> {
-  try {
-    return await payload.findByID({ collection: 'tournaments', id: id as number })
-  } catch {
-    throw new TournamentError('NOT_FOUND', 'Tournoi introuvable')
-  }
+async function loadTournament(payload: Payload, id: Id, req?: TxReq): Promise<AnyDoc> {
+  // disableErrors: only a missing tournament is NOT_FOUND; a database error stays an error.
+  const tournament = await payload.findByID({ collection: 'tournaments', id: id as number, req, disableErrors: true })
+  if (!tournament) throw new TournamentError('NOT_FOUND', 'Tournoi introuvable')
+  return tournament as AnyDoc
 }
 
-async function confirmedTeams(payload: Payload, tournamentId: Id): Promise<AnyDoc[]> {
+async function confirmedTeams(payload: Payload, tournamentId: Id, req?: TxReq): Promise<AnyDoc[]> {
   const res = await payload.find({
     collection: 'tournament-teams',
     where: {
@@ -51,6 +51,7 @@ async function confirmedTeams(payload: Payload, tournamentId: Id): Promise<AnyDo
     },
     limit: 1000,
     depth: 0,
+    req,
   })
   return res.docs
 }
@@ -89,10 +90,13 @@ function rankingDepthOf(t: AnyDoc): RankingDepth {
   return 'full'
 }
 
-/** Draw: distribute confirmed teams into groups, persist `group_label`, set status. */
-export async function runDraw(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
-  const teams = await confirmedTeams(payload, tournamentId)
+/**
+ * Draw: distribute confirmed teams into groups, persist `group_label`, set status.
+ * With `req` (a transaction), every write joins it: a failure halfway leaves no half-drawn pools.
+ */
+export async function runDraw(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
+  const teams = await confirmedTeams(payload, tournamentId, req)
   if (teams.length < tournament.num_groups) {
     throw new TournamentError(
       'PRECONDITION_FAILED',
@@ -101,7 +105,7 @@ export async function runDraw(payload: Payload, tournamentId: Id) {
   }
 
   // Guard: a schedule already exists → re-drawing would orphan it. Reset first.
-  const existingMatches = await groupPhaseMatches(payload, tournamentId)
+  const existingMatches = await groupPhaseMatches(payload, tournamentId, req)
   if (existingMatches.length > 0) {
     throw new TournamentError(
       'PRECONDITION_FAILED',
@@ -118,6 +122,7 @@ export async function runDraw(payload: Payload, tournamentId: Id) {
         collection: 'tournament-teams',
         id: team.id as number,
         data: { group_label: group.label },
+        req,
       })
     }
   }
@@ -127,12 +132,13 @@ export async function runDraw(payload: Payload, tournamentId: Id) {
     id: tournamentId as number,
     // Pools start hidden from the public until explicitly revealed (TV ceremony).
     data: { status: 'draw_done', draw_revealed: false },
+    req,
   })
 
   return { groups: groups.map((g) => ({ label: g.label, teams: g.teams.map((t) => t.name) })) }
 }
 
-async function groupPhaseMatches(payload: Payload, tournamentId: Id): Promise<AnyDoc[]> {
+async function groupPhaseMatches(payload: Payload, tournamentId: Id, req?: TxReq): Promise<AnyDoc[]> {
   const res = await payload.find({
     collection: 'tournament-matches',
     where: {
@@ -140,14 +146,18 @@ async function groupPhaseMatches(payload: Payload, tournamentId: Id): Promise<An
     },
     limit: 2000,
     depth: 0,
+    req,
   })
   return res.docs
 }
 
-/** Generate the group-stage schedule. Idempotent while no score has been entered. */
-export async function generateSchedule(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
-  const teams = await confirmedTeams(payload, tournamentId)
+/**
+ * Generate the group-stage schedule. Idempotent while no score has been entered.
+ * With `req` (a transaction), the old matches' deletion and the new ones' creation commit together.
+ */
+export async function generateSchedule(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
+  const teams = await confirmedTeams(payload, tournamentId, req)
 
   const grouped = new Map<string, TeamRef[]>()
   for (const t of teams) {
@@ -161,13 +171,13 @@ export async function generateSchedule(payload: Payload, tournamentId: Id) {
   }
 
   // Refuse to wipe matches that already have scores.
-  const existing = await groupPhaseMatches(payload, tournamentId)
+  const existing = await groupPhaseMatches(payload, tournamentId, req)
   const hasScores = existing.some((m) => typeof m.score_home === 'number' || typeof m.score_away === 'number')
   if (hasScores) {
     throw new TournamentError('PRECONDITION_FAILED', 'Des scores sont déjà saisis : régénération bloquée')
   }
   for (const m of existing) {
-    await payload.delete({ collection: 'tournament-matches', id: m.id })
+    await payload.delete({ collection: 'tournament-matches', id: m.id, req })
   }
 
   const groups: DrawnGroup[] = [...grouped.entries()]
@@ -191,40 +201,45 @@ export async function generateSchedule(payload: Payload, tournamentId: Id) {
         fairplay_winner: 'none',
         status: 'scheduled',
       },
+      req,
     })
   }
 
   if (tournament.referee_assignment === 'random') {
-    const refs = await loadReferees(payload, tournament)
+    const refs = await loadReferees(payload, tournament, req)
     if (refs.length > 0) {
-      const created = await groupPhaseMatches(payload, tournamentId)
-      await assignRefereesNoClash(payload, created, refs)
+      const created = await groupPhaseMatches(payload, tournamentId, req)
+      await assignRefereesNoClash(payload, created, refs, req)
     }
   }
 
   // Status follows progress automatically: a generated calendar means the
   // tournament is live. The beforeChange hook keeps a single tournament live.
   if (tournament.status !== 'finished' && tournament.status !== 'archived') {
-    await payload.update({ collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
+    await payload.update({ collection: 'tournaments', id: tournamentId, data: { status: 'live' }, req })
   }
 
   return { created: scheduled.length, groups: groups.length }
 }
 
-/** Generate the knockout bracket + classification matches once all group matches are played. */
-export async function generateKnockoutPhase(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
+/**
+ * Generate the knockout bracket + classification matches once all group matches are played.
+ * With `req` (a transaction), the matches and their links commit together, like the draw.
+ */
+export async function generateKnockoutPhase(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
   if (tournament.format === 'league') {
     throw new TournamentError('PRECONDITION_FAILED', 'Ce tournoi est un championnat : il n’a pas de phase finale.')
   }
-  const teams = await confirmedTeams(payload, tournamentId)
-  const groupMatches = await groupPhaseMatches(payload, tournamentId)
+  const teams = await confirmedTeams(payload, tournamentId, req)
+  const groupMatches = await groupPhaseMatches(payload, tournamentId, req)
 
   if (groupMatches.length === 0) {
     throw new TournamentError('PRECONDITION_FAILED', 'Aucun match de poule généré')
   }
   // Guard: don't regenerate the bracket on top of an existing one.
   const existingFinals = await payload.find({
+    req,
     collection: 'tournament-matches',
     where: {
       and: [
@@ -312,6 +327,7 @@ export async function generateKnockoutPhase(payload: Payload, tournamentId: Id) 
   for (const b of all) {
     const sched = scheduleOf({ id: b.key, phase: b.phase, round: b.round })
     const created = await payload.create({
+      req,
       collection: 'tournament-matches',
       data: {
         tournament: tournamentId,
@@ -343,14 +359,15 @@ export async function generateKnockoutPhase(payload: Payload, tournamentId: Id) 
     if (b.homeSourceKey && keyToId.has(b.homeSourceKey)) data.home_source_match = keyToId.get(b.homeSourceKey)
     if (b.awaySourceKey && keyToId.has(b.awaySourceKey)) data.away_source_match = keyToId.get(b.awaySourceKey)
     if (Object.keys(data).length > 0) {
-      await payload.update({ collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
+      await payload.update({ req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
     }
   }
 
   if (tournament.referee_assignment === 'random') {
-    const refs = await loadReferees(payload, tournament)
+    const refs = await loadReferees(payload, tournament, req)
     if (refs.length > 0) {
       const finals = await payload.find({
+        req,
         collection: 'tournament-matches',
         where: {
           and: [
@@ -361,7 +378,7 @@ export async function generateKnockoutPhase(payload: Payload, tournamentId: Id) 
         limit: 2000,
         depth: 0,
       })
-      await assignRefereesNoClash(payload, finals.docs as AnyDoc[], refs)
+      await assignRefereesNoClash(payload, finals.docs as AnyDoc[], refs, req)
     }
   }
 
@@ -376,12 +393,13 @@ export async function generateKnockoutPhase(payload: Payload, tournamentId: Id) 
  * group phase. Winner propagation is handled by the match afterChange hook, same
  * as the groups→knockout bracket.
  */
-export async function generateSingleElim(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
+export async function generateSingleElim(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
   if (tournament.format !== 'single_elim') {
     throw new TournamentError('PRECONDITION_FAILED', 'Ce tournoi n’est pas en élimination directe.')
   }
   const existing = await payload.find({
+    req,
     collection: 'tournament-matches',
     where: { tournament: { equals: tournamentId } },
     limit: 1,
@@ -390,7 +408,7 @@ export async function generateSingleElim(payload: Payload, tournamentId: Id) {
   if (existing.docs.length > 0) {
     throw new TournamentError('PRECONDITION_FAILED', 'Le tableau existe déjà. Réinitialisez-le avant de régénérer.')
   }
-  const teamDocs = await confirmedTeams(payload, tournamentId)
+  const teamDocs = await confirmedTeams(payload, tournamentId, req)
   if (teamDocs.length < 2) {
     throw new TournamentError('PRECONDITION_FAILED', 'Au moins 2 équipes confirmées sont nécessaires.')
   }
@@ -424,6 +442,7 @@ export async function generateSingleElim(payload: Payload, tournamentId: Id) {
   for (const b of all) {
     const sched = scheduleOf({ id: b.key, phase: b.phase, round: b.round })
     const created = await payload.create({
+      req,
       collection: 'tournament-matches',
       data: {
         tournament: tournamentId,
@@ -453,11 +472,11 @@ export async function generateSingleElim(payload: Payload, tournamentId: Id) {
     if (b.homeSourceKey && keyToId.has(b.homeSourceKey)) data.home_source_match = keyToId.get(b.homeSourceKey)
     if (b.awaySourceKey && keyToId.has(b.awaySourceKey)) data.away_source_match = keyToId.get(b.awaySourceKey)
     if (Object.keys(data).length > 0) {
-      await payload.update({ collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
+      await payload.update({ req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
     }
   }
 
-  await payload.update({ collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
+  await payload.update({ req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
   return { matches: all.length }
 }
 
@@ -465,10 +484,10 @@ export async function generateSingleElim(payload: Payload, tournamentId: Id) {
  * Dispatch the "Générer le tableau" action to the right bracket builder based on
  * the tournament's format (single vs double elimination).
  */
-export async function generateBracket(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
-  if (tournament.format === 'double_elim') return generateDoubleElim(payload, tournamentId)
-  return generateSingleElim(payload, tournamentId)
+export async function generateBracket(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
+  if (tournament.format === 'double_elim') return generateDoubleElim(payload, tournamentId, req)
+  return generateSingleElim(payload, tournamentId, req)
 }
 
 /**
@@ -478,12 +497,13 @@ export async function generateBracket(payload: Payload, tournamentId: Id) {
  * both handled by the match afterChange hook (loser routing already exists for
  * 3rd-place matches), so we only persist the links. Power-of-two fields only.
  */
-export async function generateDoubleElim(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
+export async function generateDoubleElim(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
   if (tournament.format !== 'double_elim') {
     throw new TournamentError('PRECONDITION_FAILED', 'Ce tournoi n’est pas en double élimination.')
   }
   const existing = await payload.find({
+    req,
     collection: 'tournament-matches',
     where: { tournament: { equals: tournamentId } },
     limit: 1,
@@ -492,7 +512,7 @@ export async function generateDoubleElim(payload: Payload, tournamentId: Id) {
   if (existing.docs.length > 0) {
     throw new TournamentError('PRECONDITION_FAILED', 'Le tableau existe déjà. Réinitialisez-le avant de régénérer.')
   }
-  const teamDocs = await confirmedTeams(payload, tournamentId)
+  const teamDocs = await confirmedTeams(payload, tournamentId, req)
   if (!isPowerOfTwo(teamDocs.length)) {
     throw new TournamentError(
       'PRECONDITION_FAILED',
@@ -522,6 +542,7 @@ export async function generateDoubleElim(payload: Payload, tournamentId: Id) {
   for (const b of all) {
     const sched = scheduleOf({ id: b.key, phase: b.phase, round: b.round })
     const created = await payload.create({
+      req,
       collection: 'tournament-matches',
       data: {
         tournament: tournamentId,
@@ -552,11 +573,11 @@ export async function generateDoubleElim(payload: Payload, tournamentId: Id) {
     if (b.homeSourceKey && keyToId.has(b.homeSourceKey)) data.home_source_match = keyToId.get(b.homeSourceKey)
     if (b.awaySourceKey && keyToId.has(b.awaySourceKey)) data.away_source_match = keyToId.get(b.awaySourceKey)
     if (Object.keys(data).length > 0) {
-      await payload.update({ collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
+      await payload.update({ req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
     }
   }
 
-  await payload.update({ collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
+  await payload.update({ req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
   return { matches: all.length }
 }
 
@@ -567,18 +588,19 @@ export async function generateDoubleElim(payload: Payload, tournamentId: Id) {
  * existing standings compute the live ranking (byes are a win for pairing; the
  * displayed standings ignore them, so an even field is recommended).
  */
-export async function generateSwissRound(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
+export async function generateSwissRound(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
   if (tournament.format !== 'swiss') {
     throw new TournamentError('PRECONDITION_FAILED', 'Ce tournoi n’est pas en système suisse.')
   }
   const totalRounds = typeof tournament.swiss_rounds === 'number' ? tournament.swiss_rounds : 5
-  const teamDocs = await confirmedTeams(payload, tournamentId)
+  const teamDocs = await confirmedTeams(payload, tournamentId, req)
   if (teamDocs.length < 2) {
     throw new TournamentError('PRECONDITION_FAILED', 'Au moins 2 équipes confirmées sont nécessaires.')
   }
 
   const existing = await payload.find({
+    req,
     collection: 'tournament-matches',
     where: { and: [{ tournament: { equals: tournamentId } }, { phase: { equals: 'group' } }] },
     limit: 5000,
@@ -609,7 +631,7 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id) {
   // First round: put every team in one pool so the standings render, go live.
   if (currentRound === 0) {
     for (const t of teamDocs) {
-      await payload.update({ collection: 'tournament-teams', id: t.id as number, data: { group_label: 'A' } })
+      await payload.update({ req, collection: 'tournament-teams', id: t.id as number, data: { group_label: 'A' } })
     }
   }
 
@@ -619,6 +641,7 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id) {
     if (p.away == null) {
       // Bye: a finished, opponent-less win.
       await payload.create({
+        req,
         collection: 'tournament-matches',
         data: {
           tournament: tournamentId,
@@ -632,6 +655,7 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id) {
       })
     } else {
       await payload.create({
+        req,
         collection: 'tournament-matches',
         data: {
           tournament: tournamentId,
@@ -649,7 +673,7 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id) {
     }
   }
 
-  await payload.update({ collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
+  await payload.update({ req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
   return { round: nextRound, totalRounds }
 }
 
@@ -807,33 +831,50 @@ export async function devSimulate(payload: Payload, slugOrId: Id) {
   return { steps }
 }
 
-/** Resolve a tournament by slug, falling back to numeric id. */
+/**
+ * Resolve a tournament by id, or by slug when the reference is not a number.
+ *
+ * Same rule as `requireTournamentManager`. Looking the slug up first let a numeric reference
+ * land on another organization's tournament whose slug is that number: the guard checked
+ * tournament 2, then the reset or the referee draw acted on the one with slug "2".
+ */
 async function resolveTournament(payload: Payload, slugOrId: Id): Promise<AnyDoc> {
+  if (isNumericRef(slugOrId)) return loadTournament(payload, Number(slugOrId))
   const bySlug = await payload.find({
     collection: 'tournaments',
     where: { slug: { equals: String(slugOrId) } },
     limit: 1,
     depth: 0,
   })
-  if (bySlug.docs[0]) return bySlug.docs[0] as AnyDoc
-  return loadTournament(payload, slugOrId)
+  if (!bySlug.docs[0]) throw new TournamentError('NOT_FOUND', 'Tournoi introuvable')
+  return bySlug.docs[0] as AnyDoc
+}
+
+/** A reference that is an id rather than a slug: the rule requireTournamentManager uses too. */
+export function isNumericRef(ref: Id): boolean {
+  const n = Number(ref)
+  return Number.isFinite(n) && String(n) === String(ref)
 }
 
 /**
  * Reset a tournament: delete all matches, clear group assignments, and set the
  * status back to `registration`. Inscriptions (teams) are kept.
+ *
+ * Takes the id the route guard checked, never a slug. With `req` (a transaction) the reset
+ * is all or nothing.
  */
-export async function resetTournament(payload: Payload, slugOrId: Id) {
-  const tournament = await resolveTournament(payload, slugOrId)
+export async function resetTournament(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
 
   const matches = await payload.find({
     collection: 'tournament-matches',
     where: { tournament: { equals: tournament.id } },
     limit: 5000,
     depth: 0,
+    req,
   })
   for (const m of matches.docs as AnyDoc[]) {
-    await payload.delete({ collection: 'tournament-matches', id: m.id })
+    await payload.delete({ collection: 'tournament-matches', id: m.id, req })
   }
 
   const teams = await payload.find({
@@ -841,10 +882,11 @@ export async function resetTournament(payload: Payload, slugOrId: Id) {
     where: { tournament: { equals: tournament.id } },
     limit: 1000,
     depth: 0,
+    req,
   })
   for (const t of teams.docs as AnyDoc[]) {
     if (t.group_label) {
-      await payload.update({ collection: 'tournament-teams', id: t.id, data: { group_label: null } })
+      await payload.update({ collection: 'tournament-teams', id: t.id, data: { group_label: null }, req })
     }
   }
 
@@ -852,6 +894,7 @@ export async function resetTournament(payload: Payload, slugOrId: Id) {
     collection: 'tournaments',
     id: tournament.id,
     data: { status: 'registration', fairplay_winner_team: null, draw_revealed: false },
+    req,
   })
 
   return { deletedMatches: matches.docs.length, status: 'registration' }
@@ -865,12 +908,13 @@ function shuffleInPlace<T>(arr: T[]): T[] {
   return arr
 }
 
-async function loadReferees(payload: Payload, tournament: AnyDoc): Promise<AnyDoc[]> {
+async function loadReferees(payload: Payload, tournament: AnyDoc, req?: TxReq): Promise<AnyDoc[]> {
   const res = await payload.find({
     collection: 'tournament-referees',
     where: refereePoolWhere(tournament.id, tournament.tenant),
     limit: 500,
     depth: 0,
+    req,
   })
   return res.docs as AnyDoc[]
 }
@@ -879,7 +923,7 @@ async function loadReferees(payload: Payload, tournament: AnyDoc): Promise<AnyDo
  * Assign referees so that the same referee is never on two simultaneous matches
  * (matches in the same phase + round play at the same time in the lockstep model).
  */
-async function assignRefereesNoClash(payload: Payload, matches: AnyDoc[], referees: AnyDoc[]) {
+async function assignRefereesNoClash(payload: Payload, matches: AnyDoc[], referees: AnyDoc[], req?: TxReq) {
   if (referees.length === 0) return 0
   const slots = new Map<string, AnyDoc[]>()
   for (const m of matches) {
@@ -893,24 +937,32 @@ async function assignRefereesNoClash(payload: Payload, matches: AnyDoc[], refere
     const pool = shuffleInPlace(referees.slice())
     for (let i = 0; i < group.length; i++) {
       const ref = pool[i % pool.length]
-      await payload.update({ collection: 'tournament-matches', id: group[i].id, data: { referee: ref.id } })
+      await payload.update({ collection: 'tournament-matches', id: group[i].id, data: { referee: ref.id }, req })
       assigned++
     }
   }
   return assigned
 }
 
-/** Randomly assign a referee to every match (override stays possible per match). */
-export async function assignRefereesRandomly(payload: Payload, slugOrId: Id) {
-  const tournament = await resolveTournament(payload, slugOrId)
-  const [matchesRes, referees] = await Promise.all([
-    payload.find({ collection: 'tournament-matches', where: { tournament: { equals: tournament.id } }, limit: 2000, depth: 0 }),
-    loadReferees(payload, tournament),
-  ])
+/**
+ * Randomly assign a referee to every match (override stays possible per match). Takes the id
+ * the route guard checked, never a slug.
+ */
+export async function assignRefereesRandomly(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
+  // One after the other: inside a transaction both reads share one connection.
+  const matchesRes = await payload.find({
+    collection: 'tournament-matches',
+    where: { tournament: { equals: tournament.id } },
+    limit: 2000,
+    depth: 0,
+    req,
+  })
+  const referees = await loadReferees(payload, tournament, req)
   if (referees.length === 0) {
     throw new TournamentError('PRECONDITION_FAILED', 'Aucun arbitre à affecter')
   }
-  const assigned = await assignRefereesNoClash(payload, matchesRes.docs as AnyDoc[], referees)
+  const assigned = await assignRefereesNoClash(payload, matchesRes.docs as AnyDoc[], referees, req)
   return { assigned, referees: referees.length }
 }
 
@@ -944,8 +996,15 @@ function assertScore(value: unknown, label: string): number {
   return value
 }
 
+async function loadMatch(payload: Payload, matchId: Id, req?: TxReq): Promise<AnyDoc> {
+  // disableErrors: only a missing match is NOT_FOUND; a database error stays an error.
+  const match = await payload.findByID({ collection: 'tournament-matches', id: matchId as number, depth: 0, req, disableErrors: true })
+  if (!match) throw new TournamentError('NOT_FOUND', 'Match introuvable')
+  return match as AnyDoc
+}
+
 /** Enter (or correct) a match score. Hooks handle bracket propagation + cache. */
-export async function enterScore(payload: Payload, matchId: Id, input: ScoreInput) {
+export async function enterScore(payload: Payload, matchId: Id, input: ScoreInput, req?: TxReq) {
   assertScore(input.scoreHome, 'Domicile')
   assertScore(input.scoreAway, 'Extérieur')
   for (const [i, s] of (input.setScores ?? []).entries()) {
@@ -954,12 +1013,7 @@ export async function enterScore(payload: Payload, matchId: Id, input: ScoreInpu
   }
   if (input.penaltyHome != null) assertScore(input.penaltyHome, 'Tirs au but domicile')
   if (input.penaltyAway != null) assertScore(input.penaltyAway, 'Tirs au but extérieur')
-  let match: AnyDoc
-  try {
-    match = await payload.findByID({ collection: 'tournament-matches', id: matchId as number, depth: 0 })
-  } catch {
-    throw new TournamentError('NOT_FOUND', 'Match introuvable')
-  }
+  const match = await loadMatch(payload, matchId, req)
 
   // Set-based sports (padel…): the match score is the number of sets won,
   // derived from the per-set game scores.
@@ -982,6 +1036,17 @@ export async function enterScore(payload: Payload, matchId: Id, input: ScoreInpu
     throw new TournamentError('VALIDATION_ERROR', 'Le match doit avoir un vainqueur (nombre de sets différent)')
   }
 
+  // A corrected result that changes the winner would swap a team into the next match. That is
+  // fine while the next match is unplayed (the hook moves the new winner in), not once it has
+  // a score: the same rule as clearing.
+  if (needsPenalties && match.status === 'finished') {
+    const penaltyWinner =
+      draw && !sets.length && hasPenalties ? ((input.penaltyHome as number) > (input.penaltyAway as number) ? 'home' : 'away') : null
+    const before = winnerSide(match.score_home, match.score_away, match.penalty_winner)
+    const after = winnerSide(effective.home, effective.away, penaltyWinner)
+    if (before !== after) refuseIfOnwardPlayed(await onwardMatches(payload, match, req))
+  }
+
   await payload.update({
     collection: 'tournament-matches',
     id: matchId as number,
@@ -994,13 +1059,70 @@ export async function enterScore(payload: Payload, matchId: Id, input: ScoreInpu
       penalty_away: needsPenalties && draw && !sets.length ? input.penaltyAway : null,
       penalty_winner: needsPenalties && draw && !sets.length ? undefined : null, // derived in beforeChange
     },
+    req,
   })
 
   return { ok: true }
 }
 
-/** Clear a match score (un-save it): back to scheduled, no score / fair-play / penalties. */
-export async function clearScore(payload: Payload, matchId: Id) {
+const isScored = (m: AnyDoc) => typeof m.score_home === 'number' || typeof m.score_away === 'number'
+
+type Side = 'home' | 'away'
+
+/** Which side a finals result sends onwards as winner, or null while undecided. */
+function winnerSide(home: unknown, away: unknown, penaltyWinner: unknown): Side | null {
+  if (typeof home !== 'number' || typeof away !== 'number') return null
+  if (home !== away) return home > away ? 'home' : 'away'
+  return penaltyWinner === 'home' || penaltyWinner === 'away' ? penaltyWinner : null
+}
+
+interface Onward {
+  id: Id
+  slot: Side
+  doc: AnyDoc
+}
+
+/**
+ * The later matches a finals match feeds (its winner's, and its loser's in double elimination or
+ * a 3rd-place match), read now. A link to a match that no longer exists is left out.
+ */
+async function onwardMatches(payload: Payload, match: AnyDoc, req?: TxReq): Promise<Onward[]> {
+  if (match.phase === 'group') return []
+  const links = [
+    { id: idOf(match.next_match), slot: match.next_slot },
+    { id: idOf(match.loser_next_match), slot: match.loser_next_slot },
+  ].filter((l): l is { id: Id; slot: Side } => l.id != null && (l.slot === 'home' || l.slot === 'away'))
+  // One after the other: inside a transaction both reads share one connection. disableErrors,
+  // not try/catch: a thrown findByID rolls back the caller's transaction even once caught.
+  const found: Onward[] = []
+  for (const l of links) {
+    const doc = await payload.findByID({ collection: 'tournament-matches', id: l.id as number, depth: 0, req, disableErrors: true })
+    if (doc) found.push({ ...l, doc: doc as AnyDoc })
+  }
+  return found
+}
+
+function refuseIfOnwardPlayed(onward: Onward[]) {
+  if (onward.some((o) => isScored(o.doc))) {
+    throw new TournamentError('NEXT_MATCH_PLAYED', 'Le match suivant a déjà un score : effacez-le d’abord.')
+  }
+}
+
+/**
+ * Clear a match score (un-save it): back to scheduled, no score / fair-play / penalties.
+ *
+ * A finals result sent its winner (and, in double elimination or a 3rd-place match, its loser)
+ * into later matches. Those teams are taken back out, otherwise a team stays qualified on a
+ * result that no longer exists. If a later match already has a score, the clear is refused:
+ * undoing it silently would rewrite a match that was really played.
+ */
+export async function clearScore(payload: Payload, matchId: Id, req?: TxReq) {
+  const match = await loadMatch(payload, matchId, req)
+  const onward = await onwardMatches(payload, match, req)
+  refuseIfOnwardPlayed(onward)
+
+  // The result first: once it is gone the propagation hook has nothing to send onwards, so a
+  // failure after this line leaves at worst a team waiting in a slot, never a result without it.
   await payload.update({
     collection: 'tournament-matches',
     id: matchId as number,
@@ -1014,6 +1136,17 @@ export async function clearScore(payload: Payload, matchId: Id) {
       penalty_winner: null,
       status: 'scheduled',
     },
+    req,
   })
+
+  // Only take back a team this match put there: a slot an organiser changed by hand stays.
+  const ownTeams = new Set([idOf(match.home_team), idOf(match.away_team)].filter((v) => v != null).map(String))
+  for (const o of onward) {
+    const field = o.slot === 'home' ? 'home_team' : 'away_team'
+    const current = idOf(o.doc[field])
+    if (current != null && ownTeams.has(String(current))) {
+      await payload.update({ collection: 'tournament-matches', id: o.id as number, data: { [field]: null }, req })
+    }
+  }
   return { ok: true }
 }

@@ -83,6 +83,8 @@ export const TournamentMatches: CollectionConfig = {
             collection: 'tournament-matches',
             id: nextMatchId,
             data: { [doc.next_slot === 'home' ? 'home_team' : 'away_team']: winner },
+            // Same transaction as the score: both commit or neither does.
+            req,
           })
         }
         const loserMatchId = idOf(doc.loser_next_match)
@@ -91,6 +93,7 @@ export const TournamentMatches: CollectionConfig = {
             collection: 'tournament-matches',
             id: loserMatchId,
             data: { [doc.loser_next_slot === 'home' ? 'home_team' : 'away_team']: loser },
+            req,
           })
         }
         return doc

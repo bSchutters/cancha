@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import type { Payload } from 'payload'
+import type { Payload, Where } from 'payload'
 import { getPayloadClient } from '@/lib/payload'
 import { getUserTenantIds, type SessionUser } from './session'
-import { TournamentError } from './orchestrator'
+import { TournamentError, isNumericRef } from './orchestrator'
 
 /**
  * Returns an authenticated admin/manager Payload client, or null if unauthorized.
@@ -56,10 +56,15 @@ export async function requireTournamentManager(
   if (!auth) return null
   const { payload, user } = auth
   try {
-    const numeric = Number(ref)
+    const byRef: Where = isNumericRef(ref) ? { id: { equals: Number(ref) } } : { slug: { equals: ref } }
+    // Search the caller's organizations only (all of them for a super-admin). Slugs are
+    // unique across the platform today (Tournaments.slug, unique: true), so this is defence
+    // in depth: if slugs ever become unique per organization, a lookup across all of them
+    // could pick another club's "cup" and refuse the caller their own.
+    const tenants = getUserTenantIds(user)
     const res = await payload.find({
       collection: 'tournaments',
-      where: Number.isFinite(numeric) && String(numeric) === ref ? { id: { equals: numeric } } : { slug: { equals: ref } },
+      where: tenants === null ? byRef : { and: [byRef, { tenant: { in: tenants } }] },
       limit: 1,
       depth: 0,
     })
@@ -76,7 +81,7 @@ export async function requireTournamentManager(
 export async function requireMatchManager(
   request: NextRequest,
   matchId: string,
-): Promise<{ payload: Payload; user: SessionUser; matchId: number } | null> {
+): Promise<{ payload: Payload; user: SessionUser; matchId: number; tournamentId: number } | null> {
   const auth = await requireManager(request)
   if (!auth) return null
   const { payload, user } = auth
@@ -86,9 +91,11 @@ export async function requireMatchManager(
     const match = (await payload.findByID({ collection: 'tournament-matches', id, depth: 0 })) as {
       id: number
       tenant?: unknown
+      tournament: number | { id: number }
     }
     if (!ownsTenant(user, match.tenant)) return null
-    return { payload, user, matchId: match.id }
+    const tournamentId = typeof match.tournament === 'object' ? match.tournament.id : match.tournament
+    return { payload, user, matchId: match.id, tournamentId }
   } catch {
     return null
   }
@@ -115,6 +122,8 @@ const ERROR_STATUS: Record<string, number> = {
   VALIDATION_ERROR: 400,
   DUPLICATE_TEAM_NAME: 409,
   REGISTRATION_CLOSED: 409,
+  NEXT_MATCH_PLAYED: 409,
+  BUSY: 409,
 }
 
 /** Map an orchestrator action result/throw to a JSON response with the error contract. */
