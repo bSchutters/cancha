@@ -29,7 +29,7 @@ export function useLiveTournament(ref: TournamentRef): LiveState {
 
   const load = useCallback(
     async () => {
-      if (inFlight.current) return false
+      if (inFlight.current) return
       inFlight.current = true
       try {
         const t = await fetchTournament(ref)
@@ -47,7 +47,6 @@ export function useLiveTournament(ref: TournamentRef): LiveState {
           setRefreshing(false)
         }
       }
-      return true
     },
     [ref],
   )

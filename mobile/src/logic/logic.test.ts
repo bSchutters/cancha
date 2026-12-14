@@ -121,10 +121,10 @@ describe('upcomingMatches', () => {
 })
 
 describe('percent', () => {
-  it('rounds and clamps, with the space French and Dutch use', () => {
-    expect(percent(0.456, 'fr')).toBe('46 %')
+  it('rounds and clamps, with the unbreakable space French uses', () => {
+    expect(percent(0.456, 'fr')).toBe('46\u00A0%')
     expect(percent(0.456, 'en')).toBe('46%')
-    expect(percent(1.2, 'nl')).toBe('100 %')
+    expect(percent(1.2, 'nl')).toBe('100%')
     expect(percent(-1, 'en')).toBe('0%')
   })
 })
@@ -137,6 +137,7 @@ describe('parseTournamentRef', () => {
   it('takes a link, keeping its club site and skipping the language', () => {
     expect(parseTournamentRef('https://club.cancha.be/nl/cup-2027?x=1', base)).toEqual({ baseUrl: 'https://club.cancha.be', slug: 'cup-2027' })
     expect(parseTournamentRef('http://localhost:3000/cup', base)).toEqual({ baseUrl: 'http://localhost:3000', slug: 'cup' })
+    expect(parseTournamentRef('club.cancha.be/FR/Cup', base)).toEqual({ baseUrl: 'https://club.cancha.be', slug: 'cup' })
   })
   it('refuses anything else', () => {
     for (const bad of ['', '   ', 'two words', 'https://club.cancha.be/', 'https://club.cancha.be/fr', 'ftp://x/y', 'a/b']) {

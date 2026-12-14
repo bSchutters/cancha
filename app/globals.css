@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* The phone app has its own styles: keep its files out of Tailwind's class scan. */
+@source not "../mobile";
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));

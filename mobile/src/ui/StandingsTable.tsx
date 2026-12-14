@@ -16,7 +16,11 @@ export function StandingsTable({ group }: { group: Group }) {
       <Text style={[styles.title, { color: c.text }]} accessibilityRole="header">
         {t('pool', { label: group.label })}
       </Text>
-      <View style={[styles.row, styles.head, { borderColor: c.border }]}>
+      <View
+        style={[styles.row, styles.head, { borderColor: c.border }]}
+        importantForAccessibility="no-hide-descendants"
+        accessibilityElementsHidden
+      >
         <Text style={[styles.rank, styles.headText, { color: c.muted }]}>#</Text>
         <Text style={[styles.team, styles.headText, { color: c.muted }]}>{t('team')}</Text>
         <Text style={[styles.num, styles.headText, { color: c.muted }]}>{t('played')}</Text>

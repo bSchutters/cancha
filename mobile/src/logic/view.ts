@@ -34,8 +34,8 @@ export function tournamentView(t: Tournament): TournamentView {
   return { kind: 'ready', groups, upcoming }
 }
 
-/** A probability as a whole percentage, e.g. 0.456 → "46 %" in FR, "46%" in EN. */
+/** A probability as a whole percentage: "46\u00A0%" in French (never split), "46%" in Dutch and English. */
 export function percent(p: number, locale: string): string {
   const n = Math.round(Math.min(1, Math.max(0, p)) * 100)
-  return locale === 'en' ? `${n}%` : `${n} %`
+  return locale === 'fr' ? `${n}\u00A0%` : `${n}%`
 }

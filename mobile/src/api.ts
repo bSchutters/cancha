@@ -8,20 +8,23 @@ const TIMEOUT_MS = 10_000
 export async function fetchTournament(ref: TournamentRef): Promise<Tournament> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
-  let res: Response
+  // One timeout for the headers and the body: a body that stalls must not hold the poll forever.
   try {
-    res = await fetch(apiUrl(ref), { headers: { Accept: 'application/json' }, signal: controller.signal })
-  } catch {
-    throw new LoadError('network')
+    let res: Response
+    try {
+      res = await fetch(apiUrl(ref), { headers: { Accept: 'application/json' }, signal: controller.signal })
+    } catch {
+      throw new LoadError('network')
+    }
+    if (!res.ok) throw new LoadError(errorKindForStatus(res.status))
+    let body: unknown
+    try {
+      body = await res.json()
+    } catch {
+      throw new LoadError(controller.signal.aborted ? 'network' : 'invalid')
+    }
+    return parseTournament(body)
   } finally {
     clearTimeout(timer)
   }
-  if (!res.ok) throw new LoadError(errorKindForStatus(res.status))
-  let body: unknown
-  try {
-    body = await res.json()
-  } catch {
-    throw new LoadError('invalid')
-  }
-  return parseTournament(body)
 }

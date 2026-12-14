@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { AccessibilityInfo, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useI18n } from '../i18n-context'
 import { parseTournamentRef, type TournamentRef } from '../logic/ref'
 import { useTheme } from '../theme'
@@ -13,7 +13,12 @@ export function EntryScreen({ defaultBaseUrl, onOpen }: { defaultBaseUrl: string
 
   const submit = () => {
     const ref = parseTournamentRef(text, defaultBaseUrl)
-    if (!ref) return setInvalid(true)
+    if (!ref) {
+      setInvalid(true)
+      // iOS ignores live regions: say the error aloud.
+      AccessibilityInfo.announceForAccessibility(t('invalidRef'))
+      return
+    }
     setInvalid(false)
     onOpen(ref)
   }
@@ -40,6 +45,7 @@ export function EntryScreen({ defaultBaseUrl, onOpen }: { defaultBaseUrl: string
           autoCorrect={false}
           keyboardType={Platform.OS === 'ios' ? 'url' : 'default'}
           returnKeyType="go"
+          accessibilityLabel={t('inputLabel')}
           accessibilityLabelledBy="ref-label"
           accessibilityHint={t('inputHint')}
           style={[styles.input, { color: c.text, backgroundColor: c.card, borderColor: invalid ? c.danger : c.border }]}

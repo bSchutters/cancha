@@ -25,7 +25,7 @@ export function MatchRow({ match }: { match: Match }) {
         </Text>
       </View>
       {f ? (
-        <View style={styles.forecast} accessible accessibilityLabel={`${t('winChance')}: ${percent(f.home, lang)}, ${f.draw > 0 ? `${t('draw')} ${percent(f.draw, lang)}, ` : ''}${percent(f.away, lang)}`}>
+        <View style={styles.forecast} accessible accessibilityLabel={`${t('winChance')}: ${match.homeName ?? t('toBeDecided')} ${percent(f.home, lang)}, ${f.draw > 0 ? `${t('draw')} ${percent(f.draw, lang)}, ` : ''}${match.awayName ?? t('toBeDecided')} ${percent(f.away, lang)}`}>
           <View style={[styles.bar, { backgroundColor: c.border }]}>
             <View style={{ flex: f.home, backgroundColor: c.accent }} />
             {f.draw > 0 ? <View style={{ flex: f.draw, backgroundColor: c.muted }} /> : null}

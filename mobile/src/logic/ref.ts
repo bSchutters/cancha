@@ -15,15 +15,17 @@ const SLUG = /^[a-z0-9][a-z0-9-]*$/
 export function parseTournamentRef(input: string, defaultBaseUrl: string): TournamentRef | null {
   const text = input.trim()
   if (!text) return null
-  if (/^https?:\/\//i.test(text)) {
+  // A link, with or without its scheme ("club.cancha.be/fr/cup" is often pasted that way).
+  const link = /^https?:\/\//i.test(text) ? text : /^[^\s/]+\.[^\s/]+\/\S/.test(text) ? `https://${text}` : null
+  if (link) {
     let url: URL
     try {
-      url = new URL(text)
+      url = new URL(link)
     } catch {
       return null
     }
     const parts = url.pathname.split('/').filter(Boolean)
-    const slug = parts[0] && LOCALES.has(parts[0]) ? parts[1] : parts[0]
+    const slug = parts[0] && LOCALES.has(parts[0].toLowerCase()) ? parts[1] : parts[0]
     if (!slug || !SLUG.test(slug.toLowerCase())) return null
     return { baseUrl: url.origin, slug: slug.toLowerCase() }
   }

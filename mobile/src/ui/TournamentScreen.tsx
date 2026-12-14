@@ -1,4 +1,5 @@
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useEffect } from 'react'
+import { AccessibilityInfo, ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useI18n } from '../i18n-context'
 import type { LoadErrorKind } from '../logic/parse'
 import type { TournamentRef } from '../logic/ref'
@@ -21,6 +22,11 @@ export function TournamentScreen({ tournamentRef, onChange }: { tournamentRef: T
   const c = useTheme()
   const { t, lang } = useI18n()
   const live = useLiveTournament(tournamentRef)
+  // iOS ignores live regions: announce when a refresh starts failing.
+  const failing = live.error != null && live.data != null
+  useEffect(() => {
+    if (failing) AccessibilityInfo.announceForAccessibility(t('network'))
+  }, [failing, t])
   const time = (d: Date) => d.toLocaleTimeString(lang === 'en' ? 'en-GB' : `${lang}-BE`, { hour: '2-digit', minute: '2-digit' })
 
   const header = (
