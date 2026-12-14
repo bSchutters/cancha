@@ -877,6 +877,7 @@ export const en: Dictionary = {
   "product.tv.sponsorsPartners": "Sponsors & partners",
   "product.draw.eyebrow": "Draw",
   "product.draw.waiting": "Waiting for the group draw…",
+  "product.draw.organiserOnly": "The draw is done. Sign in as the organiser on this screen to start the reveal.",
   "product.draw.start": "Start the draw",
   "product.draw.firstDraw": "First draw",
   "product.draw.nextTeam": "Next team",

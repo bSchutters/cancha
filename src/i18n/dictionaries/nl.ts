@@ -877,6 +877,7 @@ export const nl: Dictionary = {
   "product.tv.sponsorsPartners": "Sponsors & partners",
   "product.draw.eyebrow": "Loting",
   "product.draw.waiting": "Wachten op de loting van de poules…",
+  "product.draw.organiserOnly": "De loting is gedaan. Meld je op dit scherm aan als organisator om de onthulling te starten.",
   "product.draw.start": "Loting starten",
   "product.draw.firstDraw": "Eerste loting",
   "product.draw.nextTeam": "Volgend team",

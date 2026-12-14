@@ -876,6 +876,7 @@ export const fr: Record<string, string> = {
   "product.tv.sponsorsPartners": "Sponsors & partenaires",
   "product.draw.eyebrow": "Tirage au sort",
   "product.draw.waiting": "En attente du tirage des poules…",
+  "product.draw.organiserOnly": "Le tirage est fait. Connectez-vous en tant qu'organisateur sur cet écran pour lancer la révélation.",
   "product.draw.start": "Lancer le tirage",
   "product.draw.firstDraw": "Premier tirage",
   "product.draw.nextTeam": "Équipe suivante",

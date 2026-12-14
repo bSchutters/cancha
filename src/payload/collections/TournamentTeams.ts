@@ -100,6 +100,9 @@ export const TournamentTeams: CollectionConfig = {
       type: 'text',
       label: 'Poule (A, B, …)',
       admin: { description: 'Assignée automatiquement au tirage.', readOnly: false },
+      // The REST route is public: the pools must not leak before the TV reveal. Public pages read
+      // them through buildPublicTournament (Local API), which applies the reveal rule.
+      access: { read: isAdminOrManagerField },
     },
   ],
 }

@@ -8,6 +8,7 @@ import { computeFinalRanking } from './final-ranking'
 import { rankAll, type RankingDepth } from './bracket'
 import { safeExternalUrl } from './safe-url'
 import { forecastMatches, type MatchForecast } from './match-forecast'
+import { hidePoolsUntilReveal } from './public-visibility'
 import type { BracketMatch, Id, MatchResult, QualifiedTeam, TeamRef, TournamentFormat } from './types'
 import { DEFAULT_TEAM_LOGO } from './constants'
 
@@ -168,12 +169,33 @@ export function getCachedPublicTournament(
 ): Promise<PublicTournament | null> {
   return unstable_cache(
     () => buildPublicTournament(payload, slug, tenantId),
-    ['tournament', slug, String(tenantId ?? 'all')],
+    // v2: entries cached before the reveal rule held the pools; a new key drops them.
+    ['tournament-v2', slug, String(tenantId ?? 'all')],
     { tags: [`tournament-${slug}`], revalidate: 30 },
   )()
 }
 
+export interface PublicTournamentOptions {
+  /**
+   * 'until-reveal' (default): before the TV reveal the pools never leave the server, since the
+   * page data and the JSON API are readable in any browser. 'always': only for the organiser's
+   * draw screen, which needs them to run the reveal.
+   */
+  pools?: 'until-reveal' | 'always'
+}
+
 export async function buildPublicTournament(
+  payload: Payload,
+  slug: string,
+  tenantId: string | number | null,
+  options: PublicTournamentOptions = {},
+): Promise<PublicTournament | null> {
+  const full = await buildFullPublicTournament(payload, slug, tenantId)
+  if (!full || options.pools === 'always') return full
+  return hidePoolsUntilReveal(full)
+}
+
+async function buildFullPublicTournament(
   payload: Payload,
   slug: string,
   tenantId: string | number | null,
