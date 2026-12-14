@@ -30,7 +30,9 @@ export function fakeTxDb() {
           execute: async (q: unknown) => {
             // The lock key is the tournament id, the last value bound into the query.
             const values = (q as { queryChunks?: unknown[] }).queryChunks ?? []
-            const key = String(values.filter((c) => typeof c === 'number' || typeof c === 'string').at(-1))
+            const bound = values.filter((c) => typeof c === 'number' || typeof c === 'string')
+            if (bound.length < 2) return // set_config(lock_timeout): nothing to model
+            const key = String(bound.at(-1))
             events.push(`lock:${tx}:${key}`)
             // Re-entrant for the same transaction, as Postgres advisory locks are for their session.
             while (held.has(key) && held.get(key) !== tx) await new Promise<void>((r) => queues.set(key, [...(queues.get(key) ?? []), r]))

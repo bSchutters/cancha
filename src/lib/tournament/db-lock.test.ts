@@ -99,4 +99,28 @@ describe('lockTournament', () => {
     await tick()
     expect(events.indexOf('first:done')).toBeLessThan(events.indexOf('other:locked'))
   })
+
+  it('refuses to report success when an operation inside rolled the transaction back', async () => {
+    const { payload, events } = setup()
+    const db = payload.db as unknown as { sessions: Record<string, unknown> }
+    await expect(
+      withTournamentTransaction(payload, 7, async (req) => {
+        delete db.sessions[String(req.transactionID)] // what Payload's killTransaction does
+        return 'looks fine'
+      }),
+    ).rejects.toThrow('rolled back')
+    expect(events).not.toContain('commit:tx1')
+  })
+
+  it('answers BUSY when the lock is not free within the timeout', async () => {
+    const sessions = { tx: { db: { execute: async () => Promise.reject(Object.assign(new Error('timeout'), { code: '55P03' })) } } }
+    const payload = { db: { sessions } } as unknown as Payload
+    await expect(lockTournament(payload, 'tx', 7)).rejects.toMatchObject({ code: 'BUSY' })
+  })
+
+  it('also recognises the timeout when the driver error is wrapped', async () => {
+    const wrapped = Object.assign(new Error('Failed query'), { cause: { code: '55P03' } })
+    const payload = { db: { sessions: { tx: { db: { execute: async () => Promise.reject(wrapped) } } } } } as unknown as Payload
+    await expect(lockTournament(payload, 'tx', 7)).rejects.toMatchObject({ code: 'BUSY' })
+  })
 })

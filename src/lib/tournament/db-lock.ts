@@ -1,9 +1,19 @@
 import type { Payload, PayloadRequest } from 'payload'
 import { sql } from '@payloadcms/db-postgres'
 import type { Id } from './types'
+import { TournamentError } from './orchestrator'
 
 // First key of this app's advisory locks, so a tournament never shares a lock with another use.
 const LOCK_NAMESPACE = 7341
+
+// How long a caller waits for the lock before giving up. Without it a caller stuck behind a
+// frozen instance would hold its connection until the function times out.
+const LOCK_TIMEOUT = '10s'
+
+const isLockTimeout = (err: unknown) => {
+  const e = err as { code?: string; cause?: { code?: string } } | null
+  return e?.code === '55P03' || e?.cause?.code === '55P03'
+}
 
 /** What a write inside the transaction passes to the Local API, so it joins the transaction. */
 export type TxReq = Partial<PayloadRequest>
@@ -21,8 +31,19 @@ export async function lockTournament(payload: Payload, transactionID: unknown, t
   if (id == null) return false
   const session = (payload.db as unknown as { sessions?: Record<string, Session> }).sessions?.[String(id)]
   if (!session) return false
-  // hashtext: the id can arrive as a number or a string; both map to the same int4 key.
-  await session.db.execute(sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}, hashtext(${String(tournamentId)}))`)
+  try {
+    // Local to this transaction (third argument true): other queries keep the default.
+    await session.db.execute(sql`select set_config('lock_timeout', ${LOCK_TIMEOUT}::text, true)`)
+    // hashtext: the id can arrive as a number or a string; both map to the same int4 key.
+    await session.db.execute(
+      sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}::int, hashtext(${String(tournamentId)}::text))`,
+    )
+  } catch (err) {
+    if (isLockTimeout(err)) {
+      throw new TournamentError('BUSY', 'Une autre action est en cours sur ce tournoi. Réessayez dans un instant.')
+    }
+    throw err
+  }
   return true
 }
 
@@ -46,6 +67,11 @@ export async function withTournamentTransaction<T>(
       throw new Error('The transaction has no database session to lock')
     }
     const result = await fn({ transactionID })
+    // A Payload operation that failed inside fn rolls the whole transaction back, even when its
+    // caller caught the error. Committing would then report a success for writes that are gone.
+    if (!(payload.db as unknown as { sessions?: Record<string, unknown> }).sessions?.[String(transactionID)]) {
+      throw new Error('The transaction was rolled back by a failed operation inside it')
+    }
     await payload.db.commitTransaction(transactionID)
     return result
   } catch (err) {

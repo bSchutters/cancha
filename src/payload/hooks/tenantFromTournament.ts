@@ -36,19 +36,18 @@ export const setTenantFromTournament: CollectionBeforeValidateHook = async ({ da
 
   if (tournamentId != null) {
     let tenant: TenantRef | null = null
-    try {
-      const t = await req.payload.findByID({
-        collection: 'tournaments',
-        id: tournamentId,
-        depth: 0,
-        overrideAccess: true,
-        req,
-      })
-      tenant = ((t as { tenant?: TenantRef } | null)?.tenant ?? null) as TenantRef | null
-    } catch {
-      // Unknown tournament: leave it to the relationship validation to report.
-      return data
-    }
+    // disableErrors instead of try/catch: a thrown findByID rolls back the caller's transaction
+    // even once caught. Unknown tournament: leave it to the relationship validation to report.
+    const t = await req.payload.findByID({
+      collection: 'tournaments',
+      id: tournamentId,
+      depth: 0,
+      overrideAccess: true,
+      req,
+      disableErrors: true,
+    })
+    if (!t) return data
+    tenant = ((t as { tenant?: TenantRef }).tenant ?? null) as TenantRef | null
     if (tenant != null) data.tenant = idOf(tenant)
   }
 

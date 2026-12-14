@@ -30,7 +30,8 @@ export const registrationCapacity: CollectionAfterChangeHook = async ({ doc, pre
   // already holds it, and taking it again in the same transaction does not wait.
   await lockTournament(req.payload, req.transactionID, tournamentId)
 
-  const t = await req.payload.findByID({ collection: 'tournaments', id: tournamentId, depth: 0, req }).catch(() => null)
+  // disableErrors: a thrown findByID would roll back the caller's whole transaction.
+  const t = await req.payload.findByID({ collection: 'tournaments', id: tournamentId, depth: 0, req, disableErrors: true })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const tournament = t as any
   if (!tournament) return doc
