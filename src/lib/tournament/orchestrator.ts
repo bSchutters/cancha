@@ -800,7 +800,7 @@ export async function devSimulate(payload: Payload, slugOrId: Id) {
   const steps: string[] = []
 
   const confirmed = await confirmedTeams(payload, t.id)
-  if (confirmed.length < (t.num_groups ?? 4)) {
+  if (confirmed.length < (t.num_groups ?? 4) * MIN_GROUP_SIZE) {
     await devSeedTeams(payload, t.id)
     steps.push('seed')
   }

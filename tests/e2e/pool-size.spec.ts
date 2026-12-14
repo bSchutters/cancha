@@ -56,10 +56,32 @@ test.describe('pools of at least 3', () => {
 
     const pools = await create(page, { ...base, slug: `e2e-p2-${Date.now()}`, format: 'groups_ko', group_size: 2 })
     expect(pools.status, pools.body.slice(0, 300)).toBe(400)
-    expect(pools.body).toContain('3')
+    const fieldError = JSON.parse(pools.body).errors?.[0]?.data?.errors?.[0]
+    expect(fieldError).toMatchObject({ path: 'group_size', message: 'Une poule doit compter au moins 3 équipes.' })
+
+    // Same refusal in the organiser's backoffice language.
+    const nl = await create(page, { ...base, slug: `e2e-p2nl-${Date.now()}`, format: 'league', group_size: 2, manage_locale: 'nl' })
+    expect(JSON.parse(nl.body).errors?.[0]?.data?.errors?.[0]?.message).toBe('Een poule moet minstens 3 teams tellen.')
 
     const elim = await create(page, { ...base, slug: `e2e-e2-${Date.now()}`, format: 'single_elim', group_size: 2 })
     expect(elim.status, elim.body.slice(0, 300)).toBeLessThan(300)
+  })
+
+  test('a tournament saved with pools of 2 before the rule can still be saved', async ({ page }) => {
+    const slug = await seedGroupsKoTournament('e2e-legacy2')
+    await withDb((c) => c.query(`update tournaments set group_size = 2, num_groups = 4 where slug = $1`, [slug]))
+    const id = await withDb(async (c) => (await c.query(`select id from tournaments where slug = $1`, [slug])).rows[0].id)
+    await login(page)
+    const res = await page.evaluate(async (tid) => {
+      const r = await fetch(`/api/tournaments/${tid}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ name: 'Legacy renamed' }),
+      })
+      return { status: r.status, body: await r.text() }
+    }, id)
+    expect(res.status, res.body.slice(0, 300)).toBe(200)
   })
 
   test('a draw that would make a pool of 2 is refused, with a proposal, and draws nothing', async ({ page }) => {

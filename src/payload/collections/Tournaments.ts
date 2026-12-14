@@ -187,13 +187,18 @@ export const Tournaments: CollectionConfig = {
           min: 2,
           label: 'Équipes par poule (cible)',
           // A pool of 2 is one match a team: formats with pools need 3 (minGroupSizeFor).
+          // Payload validates every field on every update, so only a new or changed size is
+          // checked: a tournament saved before this rule keeps working (the draw still refuses
+          // a pool of 2), instead of failing every later save, a status change included.
           validate: (...[value, options]: Parameters<typeof number>) => {
             const base = number(value, options)
             if (base !== true) return base
-            const sibling = options.siblingData as { format?: string } | undefined
+            if (options.operation === 'update' && value === options.previousValue) return true
+            const sibling = options.siblingData as { format?: string; manage_locale?: string } | undefined
             if (typeof value === 'number' && value < minGroupSizeFor(sibling?.format ?? 'groups_ko')) {
-              const lang = options.req?.i18n?.language
-              return makeT(isLocale(lang) ? lang : DEFAULT_LOCALE)('product.cfg.err.minGroupSize')
+              // The admin UI speaks French only; the organiser's backoffice language is on the doc.
+              const lang = isLocale(sibling?.manage_locale) ? sibling.manage_locale : DEFAULT_LOCALE
+              return makeT(lang)('product.cfg.err.minGroupSize')
             }
             return true
           },

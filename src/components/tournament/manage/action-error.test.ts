@@ -6,14 +6,15 @@ describe('actionErrorText', () => {
   const details = { teams: 7, groups: 3, maxGroups: 2, minSize: 3 }
 
   it('words a too-small draw in the organiser language, with the proposal', () => {
-    for (const lang of ['fr', 'nl', 'en'] as const) {
-      const text = actionErrorText({ code: 'POOLS_TOO_SMALL', message: 'fr', details }, makeT(lang))
-      expect(text).toContain('7')
-      expect(text).toContain('2')
-      expect(text).not.toMatch(/[{}]/)
-      expect(text).not.toContain('product.')
+    expect(actionErrorText({ code: 'POOLS_TOO_SMALL', message: 'fr', details }, makeT('en'))).toBe(
+      '7 teams cannot fill 3 groups of at least 3. Use 2 group(s) at most, or confirm more teams.',
+    )
+    for (const lang of ['fr', 'nl'] as const) {
+      const text = actionErrorText({ code: 'POOLS_TOO_SMALL', message: 'fr', details }, makeT(lang)) ?? ''
+      expect(text.startsWith('7 ')).toBe(true)
+      expect(text).toContain(' 2 poule(s)')
+      expect(text).not.toMatch(/[{}]|product\./)
     }
-    expect(actionErrorText({ code: 'POOLS_TOO_SMALL', details }, makeT('nl'))).toContain('poule')
   })
 
   it('says there are too few teams when no pool can be filled', () => {

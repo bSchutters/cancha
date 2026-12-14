@@ -306,7 +306,12 @@ export function TournamentConfigForm({
         <h2 className="text-xl font-bold">{t('product.cfg.format')}</h2>
         <div className="space-y-1 sm:max-w-xs">
           <Label>{t('product.cfg.formatType')}</Label>
-          <Select value={s.format} onValueChange={(v) => set('format', v as TournamentFormat)}>
+          <Select value={s.format} onValueChange={(v) => {
+              const format = v as TournamentFormat
+              set('format', format)
+              // A pool format needs 3 a pool: raise a size of 2 kept from an elimination format.
+              if (s.group_size < minGroupSizeFor(format)) set('group_size', minGroupSizeFor(format))
+            }}>
             <SelectTrigger className="w-full">
               <SelectValue />
             </SelectTrigger>
