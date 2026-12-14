@@ -222,20 +222,24 @@ export async function generateSchedule(payload: Payload, tournamentId: Id, req?:
   return { created: scheduled.length, groups: groups.length }
 }
 
-/** Generate the knockout bracket + classification matches once all group matches are played. */
-export async function generateKnockoutPhase(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
+/**
+ * Generate the knockout bracket + classification matches once all group matches are played.
+ * With `req` (a transaction), the matches and their links commit together, like the draw.
+ */
+export async function generateKnockoutPhase(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
   if (tournament.format === 'league') {
     throw new TournamentError('PRECONDITION_FAILED', 'Ce tournoi est un championnat : il n’a pas de phase finale.')
   }
-  const teams = await confirmedTeams(payload, tournamentId)
-  const groupMatches = await groupPhaseMatches(payload, tournamentId)
+  const teams = await confirmedTeams(payload, tournamentId, req)
+  const groupMatches = await groupPhaseMatches(payload, tournamentId, req)
 
   if (groupMatches.length === 0) {
     throw new TournamentError('PRECONDITION_FAILED', 'Aucun match de poule généré')
   }
   // Guard: don't regenerate the bracket on top of an existing one.
   const existingFinals = await payload.find({
+    req,
     collection: 'tournament-matches',
     where: {
       and: [
@@ -323,6 +327,7 @@ export async function generateKnockoutPhase(payload: Payload, tournamentId: Id) 
   for (const b of all) {
     const sched = scheduleOf({ id: b.key, phase: b.phase, round: b.round })
     const created = await payload.create({
+    req,
       collection: 'tournament-matches',
       data: {
         tournament: tournamentId,
@@ -354,14 +359,16 @@ export async function generateKnockoutPhase(payload: Payload, tournamentId: Id) 
     if (b.homeSourceKey && keyToId.has(b.homeSourceKey)) data.home_source_match = keyToId.get(b.homeSourceKey)
     if (b.awaySourceKey && keyToId.has(b.awaySourceKey)) data.away_source_match = keyToId.get(b.awaySourceKey)
     if (Object.keys(data).length > 0) {
-      await payload.update({ collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
+      await payload.update({
+    req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
     }
   }
 
   if (tournament.referee_assignment === 'random') {
-    const refs = await loadReferees(payload, tournament)
+    const refs = await loadReferees(payload, tournament, req)
     if (refs.length > 0) {
       const finals = await payload.find({
+    req,
         collection: 'tournament-matches',
         where: {
           and: [
@@ -372,7 +379,7 @@ export async function generateKnockoutPhase(payload: Payload, tournamentId: Id) 
         limit: 2000,
         depth: 0,
       })
-      await assignRefereesNoClash(payload, finals.docs as AnyDoc[], refs)
+      await assignRefereesNoClash(payload, finals.docs as AnyDoc[], refs, req)
     }
   }
 
@@ -387,12 +394,13 @@ export async function generateKnockoutPhase(payload: Payload, tournamentId: Id) 
  * group phase. Winner propagation is handled by the match afterChange hook, same
  * as the groups→knockout bracket.
  */
-export async function generateSingleElim(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
+export async function generateSingleElim(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
   if (tournament.format !== 'single_elim') {
     throw new TournamentError('PRECONDITION_FAILED', 'Ce tournoi n’est pas en élimination directe.')
   }
   const existing = await payload.find({
+    req,
     collection: 'tournament-matches',
     where: { tournament: { equals: tournamentId } },
     limit: 1,
@@ -401,7 +409,7 @@ export async function generateSingleElim(payload: Payload, tournamentId: Id) {
   if (existing.docs.length > 0) {
     throw new TournamentError('PRECONDITION_FAILED', 'Le tableau existe déjà. Réinitialisez-le avant de régénérer.')
   }
-  const teamDocs = await confirmedTeams(payload, tournamentId)
+  const teamDocs = await confirmedTeams(payload, tournamentId, req)
   if (teamDocs.length < 2) {
     throw new TournamentError('PRECONDITION_FAILED', 'Au moins 2 équipes confirmées sont nécessaires.')
   }
@@ -435,6 +443,7 @@ export async function generateSingleElim(payload: Payload, tournamentId: Id) {
   for (const b of all) {
     const sched = scheduleOf({ id: b.key, phase: b.phase, round: b.round })
     const created = await payload.create({
+    req,
       collection: 'tournament-matches',
       data: {
         tournament: tournamentId,
@@ -464,11 +473,13 @@ export async function generateSingleElim(payload: Payload, tournamentId: Id) {
     if (b.homeSourceKey && keyToId.has(b.homeSourceKey)) data.home_source_match = keyToId.get(b.homeSourceKey)
     if (b.awaySourceKey && keyToId.has(b.awaySourceKey)) data.away_source_match = keyToId.get(b.awaySourceKey)
     if (Object.keys(data).length > 0) {
-      await payload.update({ collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
+      await payload.update({
+    req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
     }
   }
 
-  await payload.update({ collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
+  await payload.update({
+    req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
   return { matches: all.length }
 }
 
@@ -476,10 +487,10 @@ export async function generateSingleElim(payload: Payload, tournamentId: Id) {
  * Dispatch the "Générer le tableau" action to the right bracket builder based on
  * the tournament's format (single vs double elimination).
  */
-export async function generateBracket(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
-  if (tournament.format === 'double_elim') return generateDoubleElim(payload, tournamentId)
-  return generateSingleElim(payload, tournamentId)
+export async function generateBracket(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
+  if (tournament.format === 'double_elim') return generateDoubleElim(payload, tournamentId, req)
+  return generateSingleElim(payload, tournamentId, req)
 }
 
 /**
@@ -489,12 +500,13 @@ export async function generateBracket(payload: Payload, tournamentId: Id) {
  * both handled by the match afterChange hook (loser routing already exists for
  * 3rd-place matches), so we only persist the links. Power-of-two fields only.
  */
-export async function generateDoubleElim(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
+export async function generateDoubleElim(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
   if (tournament.format !== 'double_elim') {
     throw new TournamentError('PRECONDITION_FAILED', 'Ce tournoi n’est pas en double élimination.')
   }
   const existing = await payload.find({
+    req,
     collection: 'tournament-matches',
     where: { tournament: { equals: tournamentId } },
     limit: 1,
@@ -503,7 +515,7 @@ export async function generateDoubleElim(payload: Payload, tournamentId: Id) {
   if (existing.docs.length > 0) {
     throw new TournamentError('PRECONDITION_FAILED', 'Le tableau existe déjà. Réinitialisez-le avant de régénérer.')
   }
-  const teamDocs = await confirmedTeams(payload, tournamentId)
+  const teamDocs = await confirmedTeams(payload, tournamentId, req)
   if (!isPowerOfTwo(teamDocs.length)) {
     throw new TournamentError(
       'PRECONDITION_FAILED',
@@ -533,6 +545,7 @@ export async function generateDoubleElim(payload: Payload, tournamentId: Id) {
   for (const b of all) {
     const sched = scheduleOf({ id: b.key, phase: b.phase, round: b.round })
     const created = await payload.create({
+    req,
       collection: 'tournament-matches',
       data: {
         tournament: tournamentId,
@@ -563,11 +576,13 @@ export async function generateDoubleElim(payload: Payload, tournamentId: Id) {
     if (b.homeSourceKey && keyToId.has(b.homeSourceKey)) data.home_source_match = keyToId.get(b.homeSourceKey)
     if (b.awaySourceKey && keyToId.has(b.awaySourceKey)) data.away_source_match = keyToId.get(b.awaySourceKey)
     if (Object.keys(data).length > 0) {
-      await payload.update({ collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
+      await payload.update({
+    req, collection: 'tournament-matches', id: keyToId.get(b.key)!, data })
     }
   }
 
-  await payload.update({ collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
+  await payload.update({
+    req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
   return { matches: all.length }
 }
 
@@ -578,18 +593,19 @@ export async function generateDoubleElim(payload: Payload, tournamentId: Id) {
  * existing standings compute the live ranking (byes are a win for pairing; the
  * displayed standings ignore them, so an even field is recommended).
  */
-export async function generateSwissRound(payload: Payload, tournamentId: Id) {
-  const tournament = await loadTournament(payload, tournamentId)
+export async function generateSwissRound(payload: Payload, tournamentId: Id, req?: TxReq) {
+  const tournament = await loadTournament(payload, tournamentId, req)
   if (tournament.format !== 'swiss') {
     throw new TournamentError('PRECONDITION_FAILED', 'Ce tournoi n’est pas en système suisse.')
   }
   const totalRounds = typeof tournament.swiss_rounds === 'number' ? tournament.swiss_rounds : 5
-  const teamDocs = await confirmedTeams(payload, tournamentId)
+  const teamDocs = await confirmedTeams(payload, tournamentId, req)
   if (teamDocs.length < 2) {
     throw new TournamentError('PRECONDITION_FAILED', 'Au moins 2 équipes confirmées sont nécessaires.')
   }
 
   const existing = await payload.find({
+    req,
     collection: 'tournament-matches',
     where: { and: [{ tournament: { equals: tournamentId } }, { phase: { equals: 'group' } }] },
     limit: 5000,
@@ -620,7 +636,8 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id) {
   // First round: put every team in one pool so the standings render, go live.
   if (currentRound === 0) {
     for (const t of teamDocs) {
-      await payload.update({ collection: 'tournament-teams', id: t.id as number, data: { group_label: 'A' } })
+      await payload.update({
+    req, collection: 'tournament-teams', id: t.id as number, data: { group_label: 'A' } })
     }
   }
 
@@ -630,6 +647,7 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id) {
     if (p.away == null) {
       // Bye: a finished, opponent-less win.
       await payload.create({
+    req,
         collection: 'tournament-matches',
         data: {
           tournament: tournamentId,
@@ -643,6 +661,7 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id) {
       })
     } else {
       await payload.create({
+    req,
         collection: 'tournament-matches',
         data: {
           tournament: tournamentId,
@@ -660,7 +679,8 @@ export async function generateSwissRound(payload: Payload, tournamentId: Id) {
     }
   }
 
-  await payload.update({ collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
+  await payload.update({
+    req, collection: 'tournaments', id: tournamentId, data: { status: 'live' } })
   return { round: nextRound, totalRounds }
 }
 

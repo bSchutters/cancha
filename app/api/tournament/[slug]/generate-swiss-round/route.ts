@@ -10,5 +10,5 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { slug } = await params
   const auth = await requireTournamentManager(request, slug)
   if (!auth) return unauthorized()
-  return runAction(() => withTournamentTransaction(auth.payload, auth.tournamentId, () => generateSwissRound(auth.payload, auth.tournamentId)))
+  return runAction(() => withTournamentTransaction(auth.payload, auth.tournamentId, (req) => generateSwissRound(auth.payload, auth.tournamentId, req)))
 }
