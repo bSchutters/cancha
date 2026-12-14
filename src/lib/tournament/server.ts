@@ -115,6 +115,7 @@ const ERROR_STATUS: Record<string, number> = {
   VALIDATION_ERROR: 400,
   DUPLICATE_TEAM_NAME: 409,
   REGISTRATION_CLOSED: 409,
+  NEXT_MATCH_PLAYED: 409,
 }
 
 /** Map an orchestrator action result/throw to a JSON response with the error contract. */

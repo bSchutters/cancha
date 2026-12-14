@@ -977,6 +977,8 @@ export const nl: Dictionary = {
   "product.results.tab.fairplay": "Fair-play",
   "product.results.tab.final": "Eindklassement",
   "product.scores.resetError": "Fout bij het resetten",
+  "product.scores.clearBlocked": "De volgende wedstrijd heeft al een score. Wis die eerst, daarna deze.",
+  "product.scores.winnerChangeBlocked": "Deze score verandert de winnaar, maar de volgende wedstrijd heeft al een score. Wis die eerst.",
   "product.scores.enterBoth": "Voer beide scores in",
   "product.scores.penaltyDecisive": "Strafschoppen: voer een beslissende score in (geen gelijkspel)",
   "product.scores.set": "Set",

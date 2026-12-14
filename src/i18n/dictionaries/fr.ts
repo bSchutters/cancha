@@ -976,6 +976,8 @@ export const fr: Record<string, string> = {
   "product.results.tab.fairplay": "Fair-play",
   "product.results.tab.final": "Classement final",
   "product.scores.resetError": "Erreur lors de la réinitialisation",
+  "product.scores.clearBlocked": "Le match suivant a déjà un score. Effacez-le d'abord, puis celui-ci.",
+  "product.scores.winnerChangeBlocked": "Ce score change le vainqueur, mais le match suivant a déjà un score. Effacez-le d'abord.",
   "product.scores.enterBoth": "Saisissez les deux scores",
   "product.scores.penaltyDecisive": "Tirs au but : saisissez un score décisif (pas d’égalité)",
   "product.scores.set": "Set",

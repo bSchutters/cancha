@@ -944,6 +944,14 @@ function assertScore(value: unknown, label: string): number {
   return value
 }
 
+async function loadMatch(payload: Payload, matchId: Id): Promise<AnyDoc> {
+  try {
+    return await payload.findByID({ collection: 'tournament-matches', id: matchId as number, depth: 0 })
+  } catch {
+    throw new TournamentError('NOT_FOUND', 'Match introuvable')
+  }
+}
+
 /** Enter (or correct) a match score. Hooks handle bracket propagation + cache. */
 export async function enterScore(payload: Payload, matchId: Id, input: ScoreInput) {
   assertScore(input.scoreHome, 'Domicile')
@@ -954,12 +962,7 @@ export async function enterScore(payload: Payload, matchId: Id, input: ScoreInpu
   }
   if (input.penaltyHome != null) assertScore(input.penaltyHome, 'Tirs au but domicile')
   if (input.penaltyAway != null) assertScore(input.penaltyAway, 'Tirs au but extérieur')
-  let match: AnyDoc
-  try {
-    match = await payload.findByID({ collection: 'tournament-matches', id: matchId as number, depth: 0 })
-  } catch {
-    throw new TournamentError('NOT_FOUND', 'Match introuvable')
-  }
+  const match = await loadMatch(payload, matchId)
 
   // Set-based sports (padel…): the match score is the number of sets won,
   // derived from the per-set game scores.
@@ -982,6 +985,17 @@ export async function enterScore(payload: Payload, matchId: Id, input: ScoreInpu
     throw new TournamentError('VALIDATION_ERROR', 'Le match doit avoir un vainqueur (nombre de sets différent)')
   }
 
+  // A corrected result that changes the winner would swap a team into the next match. That is
+  // fine while the next match is unplayed (the hook moves the new winner in), not once it has
+  // a score: the same rule as clearing.
+  if (needsPenalties && match.status === 'finished') {
+    const penaltyWinner =
+      draw && !sets.length && hasPenalties ? ((input.penaltyHome as number) > (input.penaltyAway as number) ? 'home' : 'away') : null
+    const before = winnerSide(match.score_home, match.score_away, match.penalty_winner)
+    const after = winnerSide(effective.home, effective.away, penaltyWinner)
+    if (before !== after) refuseIfOnwardPlayed(await onwardMatches(payload, match))
+  }
+
   await payload.update({
     collection: 'tournament-matches',
     id: matchId as number,
@@ -999,8 +1013,67 @@ export async function enterScore(payload: Payload, matchId: Id, input: ScoreInpu
   return { ok: true }
 }
 
-/** Clear a match score (un-save it): back to scheduled, no score / fair-play / penalties. */
+const isScored = (m: AnyDoc) => typeof m.score_home === 'number' || typeof m.score_away === 'number'
+
+type Side = 'home' | 'away'
+
+/** Which side a finals result sends onwards as winner, or null while undecided. */
+function winnerSide(home: unknown, away: unknown, penaltyWinner: unknown): Side | null {
+  if (typeof home !== 'number' || typeof away !== 'number') return null
+  if (home !== away) return home > away ? 'home' : 'away'
+  return penaltyWinner === 'home' || penaltyWinner === 'away' ? penaltyWinner : null
+}
+
+interface Onward {
+  id: Id
+  slot: Side
+  doc: AnyDoc
+}
+
+/**
+ * The later matches a finals match feeds (its winner's, and its loser's in double elimination or
+ * a 3rd-place match), read now. A link to a match that no longer exists is left out.
+ */
+async function onwardMatches(payload: Payload, match: AnyDoc): Promise<Onward[]> {
+  if (match.phase === 'group') return []
+  const links = [
+    { id: idOf(match.next_match), slot: match.next_slot },
+    { id: idOf(match.loser_next_match), slot: match.loser_next_slot },
+  ].filter((l): l is { id: Id; slot: Side } => l.id != null && (l.slot === 'home' || l.slot === 'away'))
+  const found = await Promise.all(
+    links.map(async (l) => {
+      try {
+        const doc = (await payload.findByID({ collection: 'tournament-matches', id: l.id as number, depth: 0 })) as AnyDoc
+        return { ...l, doc }
+      } catch {
+        return null
+      }
+    }),
+  )
+  return found.filter((o): o is Onward => o !== null)
+}
+
+function refuseIfOnwardPlayed(onward: Onward[]) {
+  if (onward.some((o) => isScored(o.doc))) {
+    throw new TournamentError('NEXT_MATCH_PLAYED', 'Le match suivant a déjà un score : effacez-le d’abord.')
+  }
+}
+
+/**
+ * Clear a match score (un-save it): back to scheduled, no score / fair-play / penalties.
+ *
+ * A finals result sent its winner (and, in double elimination or a 3rd-place match, its loser)
+ * into later matches. Those teams are taken back out, otherwise a team stays qualified on a
+ * result that no longer exists. If a later match already has a score, the clear is refused:
+ * undoing it silently would rewrite a match that was really played.
+ */
 export async function clearScore(payload: Payload, matchId: Id) {
+  const match = await loadMatch(payload, matchId)
+  const onward = await onwardMatches(payload, match)
+  refuseIfOnwardPlayed(onward)
+
+  // The result first: once it is gone the propagation hook has nothing to send onwards, so a
+  // failure after this line leaves at worst a team waiting in a slot, never a result without it.
   await payload.update({
     collection: 'tournament-matches',
     id: matchId as number,
@@ -1015,5 +1088,15 @@ export async function clearScore(payload: Payload, matchId: Id) {
       status: 'scheduled',
     },
   })
+
+  // Only take back a team this match put there: a slot an organiser changed by hand stays.
+  const ownTeams = new Set([idOf(match.home_team), idOf(match.away_team)].filter((v) => v != null).map(String))
+  for (const o of onward) {
+    const field = o.slot === 'home' ? 'home_team' : 'away_team'
+    const current = idOf(o.doc[field])
+    if (current != null && ownTeams.has(String(current))) {
+      await payload.update({ collection: 'tournament-matches', id: o.id as number, data: { [field]: null } })
+    }
+  }
   return { ok: true }
 }

@@ -84,6 +84,22 @@ function MatchScoreCard({ match, referees, sport }: { match: ManageMatch; refere
   const removeSet = (i: number) => setSets((prev) => prev.filter((_, idx) => idx !== i))
 
   const reset = async () => {
+    // If the match was already saved, clear it on the server first: the server can refuse
+    // (a later finals match already has a score), and then the form must keep the score.
+    if (match.status === 'finished') {
+      const res = await fetch(`/api/tournament/match/${match.id}/score`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ clear: true }),
+      }).catch(() => null)
+      if (!res?.ok) {
+        const code = res ? (await res.json().catch(() => null))?.error?.code : null
+        toast.error(t(code === 'NEXT_MATCH_PLAYED' ? 'product.scores.clearBlocked' : 'product.scores.resetError'))
+        return
+      }
+      router.refresh()
+    }
     setHome(null)
     setAway(null)
     setSets([{ home: null, away: null }])
@@ -91,16 +107,6 @@ function MatchScoreCard({ match, referees, sport }: { match: ManageMatch; refere
     setPenHome(null)
     setPenAway(null)
     setLocked(false) // unlock so the score can be re-entered then saved
-    // If the match was already saved, clear it on the server too.
-    if (match.status === 'finished') {
-      await fetch(`/api/tournament/match/${match.id}/score`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ clear: true }),
-      }).catch(() => toast.error(t('product.scores.resetError')))
-      router.refresh()
-    }
   }
 
   const save = async () => {
@@ -137,7 +143,11 @@ function MatchScoreCard({ match, referees, sport }: { match: ManageMatch; refere
         setLocked(true)
         router.refresh()
       } else {
-        toast.error(body?.error?.message ?? t('product.toast.error'))
+        toast.error(
+          body?.error?.code === 'NEXT_MATCH_PLAYED'
+            ? t('product.scores.winnerChangeBlocked')
+            : (body?.error?.message ?? t('product.toast.error')),
+        )
       }
     } finally {
       setSaving(false)
