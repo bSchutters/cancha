@@ -103,6 +103,62 @@ test.describe('tenant isolation', () => {
   })
 })
 
+test.describe('tenant isolation over Payload REST', () => {
+  // The routes above have their own guard; Payload also mounts a REST API per collection,
+  // scoped by the multi-tenant plugin. These calls are what an organizer of another club
+  // could send by hand. None may change anything. (Written without a local Postgres to run
+  // them on: run with scripts/e2e-pg.sh.)
+  test('a manager cannot change or delete another organization’s documents', async ({ page, request }) => {
+    const slug = await seedGroupsKoTournament('e2e-victim-rest')
+    const victim = await withDb(async (c) => {
+      const t = await c.query(`select id, tenant_id, name from tournaments where slug = $1`, [slug])
+      const team = await c.query(`select id, name from tournament_teams where tournament_id = $1 order by id limit 1`, [t.rows[0].id])
+      const m = await c.query(
+        `insert into tournament_matches (tournament_id, tenant_id, phase, group_label, round, status)
+         values ($1, $2, 'group', 'A', 1, 'scheduled') returning id`,
+        [t.rows[0].id, t.rows[0].tenant_id],
+      )
+      return { id: t.rows[0].id, name: t.rows[0].name, team: team.rows[0], matchId: m.rows[0].id }
+    })
+    const attacker = await seedAttacker()
+
+    await page.goto('/fr/login')
+    await page.locator('input[type="email"]').fill(attacker.email)
+    await page.locator('input[type="password"]').fill(attacker.password)
+    await page.locator('button[type="submit"]').click()
+    await expect(page).toHaveURL(/\/manage/, { timeout: 15_000 })
+    const cookie = (await page.context().cookies()).map((c) => `${c.name}=${c.value}`).join('; ')
+    const headers = { cookie, 'content-type': 'application/json' }
+
+    const attempts = [
+      request.patch(`/api/tournaments/${victim.id}`, { headers, data: { name: 'Hacked' } }),
+      request.patch(`/api/tournament-teams/${victim.team.id}`, { headers, data: { name: 'Hacked', registration_status: 'rejected' } }),
+      request.patch(`/api/tournament-matches/${victim.matchId}`, { headers, data: { score_home: 9, score_away: 0 } }),
+      request.delete(`/api/tournament-teams/${victim.team.id}`, { headers }),
+      request.post('/api/tournament-teams', { headers, data: { tournament: victim.id, name: 'Intruder' } }),
+    ]
+    for (const res of await Promise.all(attempts)) {
+      expect(res.ok(), `${res.url()} must refuse a manager of another organization`).toBe(false)
+    }
+
+    const after = await withDb(async (c) => {
+      const t = await c.query(`select name from tournaments where id = $1`, [victim.id])
+      const team = await c.query(`select name, registration_status from tournament_teams where id = $1`, [victim.team.id])
+      const m = await c.query(`select score_home from tournament_matches where id = $1`, [victim.matchId])
+      const intruder = await c.query(`select count(*)::int as n from tournament_teams where tournament_id = $1 and name = 'Intruder'`, [victim.id])
+      return { tournament: t.rows[0], team: team.rows[0], match: m.rows[0], intruders: intruder.rows[0].n }
+    })
+    expect(after.tournament.name).toBe(victim.name)
+    expect(after.team?.name, 'the team must still exist, unchanged').toBe(victim.team.name)
+    expect(after.match.score_home).toBeNull()
+    expect(after.intruders).toBe(0)
+
+    // The organizer console API answers as if the tournament did not exist.
+    const manage = await request.get(`/api/tournament/${slug}/manage`, { headers: { cookie } })
+    expect(manage.status()).toBe(404)
+  })
+})
+
 test.describe('personal data', () => {
   test('team representatives’ email and phone are not public', async ({ request }) => {
     await seedGroupsKoTournament('e2e-pii')

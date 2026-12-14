@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import type { Payload } from 'payload'
+import type { Payload, Where } from 'payload'
 import { getPayloadClient } from '@/lib/payload'
 import { getUserTenantIds, type SessionUser } from './session'
 import { TournamentError } from './orchestrator'
@@ -57,9 +57,14 @@ export async function requireTournamentManager(
   const { payload, user } = auth
   try {
     const numeric = Number(ref)
+    const byRef: Where = Number.isFinite(numeric) && String(numeric) === ref ? { id: { equals: numeric } } : { slug: { equals: ref } }
+    // Slugs are unique per organization only: two clubs may both have "cup". Looking the
+    // slug up across all of them could pick the other club's, and then refuse the caller
+    // their own tournament. Search the caller's organizations (all of them for a super-admin).
+    const tenants = getUserTenantIds(user)
     const res = await payload.find({
       collection: 'tournaments',
-      where: Number.isFinite(numeric) && String(numeric) === ref ? { id: { equals: numeric } } : { slug: { equals: ref } },
+      where: tenants === null ? byRef : { and: [byRef, { tenant: { in: tenants } }] },
       limit: 1,
       depth: 0,
     })
