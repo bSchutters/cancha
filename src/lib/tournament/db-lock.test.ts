@@ -1,0 +1,102 @@
+import { describe, it, expect } from 'vitest'
+import type { Payload } from 'payload'
+import { lockTournament, withTournamentTransaction } from './db-lock'
+import { fakeTxDb } from './fake-tx-payload'
+
+const tick = () => new Promise((r) => setTimeout(r, 5))
+
+function setup() {
+  const { db, events } = fakeTxDb()
+  return { payload: { db } as unknown as Payload, events }
+}
+
+describe('withTournamentTransaction', () => {
+  it('locks the tournament first, hands the transaction to fn, then commits', async () => {
+    const { payload, events } = setup()
+    const result = await withTournamentTransaction(payload, 7, async (req) => {
+      events.push(`fn:${String(req.transactionID)}`)
+      return 'ok'
+    })
+    expect(result).toBe('ok')
+    expect(events).toEqual(['begin:tx1', 'lock:tx1:7', 'locked:tx1:7', 'fn:tx1', 'commit:tx1'])
+  })
+
+  it('rolls back and rethrows when fn fails', async () => {
+    const { payload, events } = setup()
+    await expect(
+      withTournamentTransaction(payload, 7, async () => {
+        throw new Error('boom')
+      }),
+    ).rejects.toThrow('boom')
+    expect(events.at(-1)).toBe('rollback:tx1')
+    expect(events).not.toContain('commit:tx1')
+  })
+
+  it('serializes two callers on the same tournament (the second waits for the commit)', async () => {
+    const { payload, events } = setup()
+    const job = (name: string) => async () => {
+      events.push(`${name}:start`)
+      await tick()
+      events.push(`${name}:end`)
+    }
+    await Promise.all([
+      withTournamentTransaction(payload, 7, job('a')),
+      withTournamentTransaction(payload, 7, job('b')),
+    ])
+    const order = events.filter((e) => /:(start|end)$/.test(e) || e.startsWith('commit'))
+    expect(order).toEqual(['a:start', 'a:end', 'commit:tx1', 'b:start', 'b:end', 'commit:tx2'])
+  })
+
+  it('does not serialize different tournaments', async () => {
+    const { payload, events } = setup()
+    const job = (name: string) => async () => {
+      events.push(`${name}:start`)
+      await tick()
+      events.push(`${name}:end`)
+    }
+    await Promise.all([
+      withTournamentTransaction(payload, 1, job('a')),
+      withTournamentTransaction(payload, 2, job('b')),
+    ])
+    expect(events.indexOf('b:start')).toBeLessThan(events.indexOf('a:end'))
+  })
+
+  it('releases the lock after a failure, so the next caller runs', async () => {
+    const { payload } = setup()
+    await withTournamentTransaction(payload, 3, async () => {
+      throw new Error('boom')
+    }).catch(() => undefined)
+    await expect(withTournamentTransaction(payload, 3, async () => 'next')).resolves.toBe('next')
+  })
+})
+
+describe('lockTournament', () => {
+  it('does nothing outside a transaction (nothing would release the lock)', async () => {
+    const { payload, events } = setup()
+    expect(await lockTournament(payload, undefined, 7)).toBe(false)
+    expect(await lockTournament(payload, 'unknown', 7)).toBe(false)
+    expect(events).toEqual([])
+  })
+
+  it('does not wait on a lock its own transaction already holds', async () => {
+    const { payload } = setup()
+    const result = await withTournamentTransaction(payload, 7, async (req) => {
+      expect(await lockTournament(payload, req.transactionID, 7)).toBe(true)
+      return 'ok'
+    })
+    expect(result).toBe('ok')
+  })
+
+  it('makes a second transaction wait until the first ends', async () => {
+    const { payload, events } = setup()
+    const other = await payload.db.beginTransaction()
+    await withTournamentTransaction(payload, 7, async () => {
+      const waiting = lockTournament(payload, other, 7).then(() => events.push('other:locked'))
+      await tick()
+      events.push('first:done')
+      void waiting
+    })
+    await tick()
+    expect(events.indexOf('first:done')).toBeLessThan(events.indexOf('other:locked'))
+  })
+})

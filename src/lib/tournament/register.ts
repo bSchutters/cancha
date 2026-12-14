@@ -2,6 +2,7 @@ import type { Payload } from 'payload'
 import { z } from 'zod'
 import { Resend } from 'resend'
 import { TournamentError } from './orchestrator'
+import { withTournamentTransaction } from './db-lock'
 
 export const registrationSchema = z.object({
   teamName: z.string().trim().min(2, 'Nom d’équipe trop court').max(80),
@@ -36,51 +37,62 @@ export async function registerTeam(payload: Payload, slug: string, raw: unknown,
   })
   const tournament = res.docs[0] as AnyDoc | undefined
   if (!tournament) throw new TournamentError('NOT_FOUND', 'Tournoi introuvable')
-  // Registration is open up to and including the "closed" phase: once full, new
-  // teams join the waitlist. Beyond that (draw done, live…) it is truly over.
-  if (tournament.status !== 'registration' && tournament.status !== 'registration_closed') {
-    throw new TournamentError('REGISTRATION_CLOSED', 'Les inscriptions sont terminées')
-  }
+  // Two teams registering at the same moment must not both take the last place. The count and
+  // the insert run in one transaction holding the tournament's lock, so the second registration
+  // only counts once the first is committed (an in-memory check let both see a free place).
+  const { waitlisted } = await withTournamentTransaction(payload, tournament.id, async (req) => {
+    // Re-read under the lock: the status may have changed since the lookup above.
+    const current = (await payload.findByID({ collection: 'tournaments', id: tournament.id, depth: 0, req })) as AnyDoc
+    // Registration is open up to and including the "closed" phase: once full, new
+    // teams join the waitlist. Beyond that (draw done, live…) it is truly over.
+    if (current.status !== 'registration' && current.status !== 'registration_closed') {
+      throw new TournamentError('REGISTRATION_CLOSED', 'Les inscriptions sont terminées')
+    }
 
-  // Capacity = number of groups × group size. The active roster (pending +
-  // confirmed) counts toward the cap; once reached, extra teams go to waitlist.
-  const capacity = (tournament.num_groups ?? 0) * (tournament.group_size ?? 0)
+    // Capacity = number of groups × group size. The active roster (pending +
+    // confirmed) counts toward the cap; once reached, extra teams go to waitlist.
+    const capacity = (current.num_groups ?? 0) * (current.group_size ?? 0)
 
-  // Unique team name within the tournament (case-insensitive).
-  const existing = await payload.find({
-    collection: 'tournament-teams',
-    where: { tournament: { equals: tournament.id } },
-    limit: 1000,
-    depth: 0,
+    // Unique team name within the tournament (case-insensitive).
+    const existing = await payload.find({
+      collection: 'tournament-teams',
+      where: { tournament: { equals: tournament.id } },
+      limit: 1000,
+      depth: 0,
+      req,
+    })
+    const taken = existing.docs.some(
+      (t: AnyDoc) => t.name?.trim().toLowerCase() === input.teamName.toLowerCase(),
+    )
+    if (taken) {
+      throw new TournamentError('DUPLICATE_TEAM_NAME', 'Ce nom d’équipe est déjà inscrit')
+    }
+
+    const activeCount = existing.docs.filter(
+      (t: AnyDoc) => t.registration_status === 'pending' || t.registration_status === 'confirmed',
+    ).length
+    const full = capacity > 0 && activeCount >= capacity
+
+    // The afterChange hook (registrationCapacity) auto-closes registration once the
+    // roster is full, in this same transaction (it is handed `req`).
+    await payload.create({
+      collection: 'tournament-teams',
+      overrideAccess: true,
+      req,
+      data: {
+        tournament: tournament.id,
+        name: input.teamName,
+        representative_email: input.email,
+        representative_phone: input.phone,
+        logo: logoId ?? undefined,
+        registration_status: full ? 'waitlist' : 'pending',
+        payment_status: 'unpaid',
+      },
+    })
+    return { waitlisted: full }
   })
-  const taken = existing.docs.some(
-    (t: AnyDoc) => t.name?.trim().toLowerCase() === input.teamName.toLowerCase(),
-  )
-  if (taken) {
-    throw new TournamentError('DUPLICATE_TEAM_NAME', 'Ce nom d’équipe est déjà inscrit')
-  }
 
-  const activeCount = existing.docs.filter(
-    (t: AnyDoc) => t.registration_status === 'pending' || t.registration_status === 'confirmed',
-  ).length
-  const waitlisted = capacity > 0 && activeCount >= capacity
-
-  // The afterChange hook (registrationCapacity) auto-closes registration once the
-  // roster is full, so we only need to set the right status here.
-  await payload.create({
-    collection: 'tournament-teams',
-    overrideAccess: true,
-    data: {
-      tournament: tournament.id,
-      name: input.teamName,
-      representative_email: input.email,
-      representative_phone: input.phone,
-      logo: logoId ?? undefined,
-      registration_status: waitlisted ? 'waitlist' : 'pending',
-      payment_status: 'unpaid',
-    },
-  })
-
+  // After the commit: an email must never announce a place that was rolled back.
   await sendConfirmationEmail(payload, tournament, input, waitlisted).catch((err) => {
     console.error('Registration email failed (non-blocking):', err)
   })
