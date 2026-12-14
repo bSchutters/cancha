@@ -15,6 +15,7 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { uploadMedia, validateImageFile } from '@/lib/tournament/upload-media'
 import { estimateFeasibility } from '@/lib/tournament/feasibility'
+import { minGroupSizeFor } from '@/lib/tournament/draw'
 import type { RankingDepth } from '@/lib/tournament/bracket'
 import type { ManageTournament } from '@/lib/tournament/manage-view'
 import { useT } from '@/i18n/use-t'
@@ -40,7 +41,7 @@ function validateConfig(s: FormState, t: Translate): string | null {
     if (!Number.isFinite(value)) return t('product.cfg.err.mustBeNumber').replace('{label}', label)
   }
   if (s.num_groups < 1) return t('product.cfg.err.minGroups')
-  if (s.group_size < 2) return t('product.cfg.err.minGroupSize')
+  if (s.group_size < minGroupSizeFor(s.format)) return t('product.cfg.err.minGroupSize')
   if (s.qualifiers_per_group < 1) return t('product.cfg.err.minQualifiers')
   if (s.qualifiers_per_group > s.group_size) return t('product.cfg.err.qualifiersExceed')
   // Even groups are only required for the knockout cross-pairing; a league (pools
@@ -131,18 +132,20 @@ function Num({
   label,
   value,
   onChange,
+  min = 0,
   max = 99,
 }: {
   label: string
   value: number
   onChange: (n: number) => void
+  min?: number
   max?: number
 }) {
   return (
     <div className="space-y-1">
       <Label>{label}</Label>
       <div>
-        <NumberStepper value={value} onChange={onChange} min={0} max={max} />
+        <NumberStepper value={value} onChange={onChange} min={min} max={max} />
       </div>
     </div>
   )
@@ -247,15 +250,16 @@ export function TournamentConfigForm({
         const slug = data?.doc?.slug ?? initial?.slug
         toast.success(initial ? t('product.cfg.updated') : t('product.cfg.created'))
         const target = `/${s.manage_locale}/manage/${slug}`
-        // Land in the tournament's chosen backoffice language. When that crosses
-        // the [lang] segment, a soft navigation would remount the themed layout
-        // and make next-themes warn about its anti-flash <script> — so do a full
-        // page load on a locale change, and a soft navigation otherwise.
-        if (!window.location.pathname.startsWith(`/${s.manage_locale}/`)) {
-          window.location.assign(target)
-        } else {
+        // Land in the tournament's chosen backoffice language. Within the same language, a
+        // client navigation. Across languages, a full page load, as the language switcher
+        // does: [lang] is the root layout, so only the server can rewrite <html lang>, and a
+        // client remount re-runs next-themes' inline <script>, which React 19 reports. The
+        // absolute URL says this full load is meant (next/no-location-assign-relative-destination).
+        if (window.location.pathname.startsWith(`/${s.manage_locale}/`)) {
           router.push(target)
           router.refresh()
+        } else {
+          window.location.assign(new URL(target, window.location.origin).href)
         }
       } else {
         const msg =
@@ -302,7 +306,12 @@ export function TournamentConfigForm({
         <h2 className="text-xl font-bold">{t('product.cfg.format')}</h2>
         <div className="space-y-1 sm:max-w-xs">
           <Label>{t('product.cfg.formatType')}</Label>
-          <Select value={s.format} onValueChange={(v) => set('format', v as TournamentFormat)}>
+          <Select value={s.format} onValueChange={(v) => {
+              const format = v as TournamentFormat
+              set('format', format)
+              // A pool format needs 3 a pool: raise a size of 2 kept from an elimination format.
+              if (s.group_size < minGroupSizeFor(format)) set('group_size', minGroupSizeFor(format))
+            }}>
             <SelectTrigger className="w-full">
               <SelectValue />
             </SelectTrigger>
@@ -351,7 +360,7 @@ export function TournamentConfigForm({
         </div>
         <div className="grid gap-4 sm:grid-cols-3">
           <Num label={t('product.cfg.numGroups')} value={s.num_groups} onChange={(n) => set('num_groups', n)} max={16} />
-          <Num label={t('product.cfg.groupSize')} value={s.group_size} onChange={(n) => set('group_size', n)} max={12} />
+          <Num label={t('product.cfg.groupSize')} value={s.group_size} onChange={(n) => set('group_size', n)} min={minGroupSizeFor(s.format)} max={12} />
           <Num label={t('product.cfg.qualifiers')} value={s.qualifiers_per_group} onChange={(n) => set('qualifiers_per_group', n)} max={4} />
         </div>
         <div className="grid gap-4 sm:grid-cols-2">

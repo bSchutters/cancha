@@ -1,4 +1,8 @@
 import type { CollectionConfig } from 'payload'
+import { number } from 'payload/shared'
+import { minGroupSizeFor } from '@/lib/tournament/draw'
+import { makeT } from '@/i18n'
+import { isLocale } from '@/i18n/config'
 import { isAdmin, isAdminOrManager, isAdminField } from '../access'
 import { revalidateAfterChangeDynamic, revalidateAfterDeleteDynamic } from '../hooks/revalidateCache'
 import { LOCALES, LOCALE_LABELS, DEFAULT_LOCALE } from '@/i18n/config'
@@ -182,6 +186,22 @@ export const Tournaments: CollectionConfig = {
           defaultValue: 4,
           min: 2,
           label: 'Équipes par poule (cible)',
+          // A pool of 2 is one match a team: formats with pools need 3 (minGroupSizeFor).
+          // Payload validates every field on every update, so only a new or changed size is
+          // checked: a tournament saved before this rule keeps working (the draw still refuses
+          // a pool of 2), instead of failing every later save, a status change included.
+          validate: (...[value, options]: Parameters<typeof number>) => {
+            const base = number(value, options)
+            if (base !== true) return base
+            if (options.operation === 'update' && value === options.previousValue) return true
+            const sibling = options.siblingData as { format?: string; manage_locale?: string } | undefined
+            if (typeof value === 'number' && value < minGroupSizeFor(sibling?.format ?? 'groups_ko')) {
+              // The admin UI speaks French only; the organiser's backoffice language is on the doc.
+              const lang = isLocale(sibling?.manage_locale) ? sibling.manage_locale : DEFAULT_LOCALE
+              return makeT(lang)('product.cfg.err.minGroupSize')
+            }
+            return true
+          },
         },
         {
           name: 'qualifiers_per_group',

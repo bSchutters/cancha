@@ -1,5 +1,6 @@
 import { rankAll, type RankingDepth } from './bracket'
 import { buildSchedule, buildScheduleMaps } from './schedule'
+import { MIN_GROUP_SIZE } from './draw'
 import type { CourtConfig, DrawnGroup, QualifiedTeam, TimeParams } from './types'
 
 export interface FormatInput {
@@ -40,7 +41,7 @@ function toHHMM(min: number): string {
  */
 export function estimateFeasibility(f: FormatInput): FeasibilityEstimate {
   const teams = f.numGroups * f.groupSize
-  if (f.numGroups < 1 || f.groupSize < 2) {
+  if (f.numGroups < 1 || f.groupSize < MIN_GROUP_SIZE) {
     return { teams, totalMatches: 0, groupMatches: 0, finalsMatches: 0, endTime: null }
   }
 

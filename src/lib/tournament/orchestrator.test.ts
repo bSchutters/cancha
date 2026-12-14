@@ -52,9 +52,29 @@ describe('runDraw', () => {
     expect(store.rows('tournament-teams').filter((t) => t.group_label)).toHaveLength(8)
   })
 
-  it('refuses with fewer confirmed teams than pools', async () => {
+  it('refuses with fewer than 3 confirmed teams', async () => {
     const store = fakeStore({ tournaments: [tournament({ num_groups: 4 })], 'tournament-teams': [team(1), team(2)] })
-    await expect(runDraw(store.payload, 1)).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' })
+    await expect(runDraw(store.payload, 1)).rejects.toMatchObject({ code: 'POOLS_TOO_SMALL', details: { teams: 2, maxGroups: 0 } })
+  })
+
+  it('never draws a pool of 2: 7 teams in 3 pools is refused, proposing 2 pools', async () => {
+    const teams = [1, 2, 3, 4, 5, 6, 7].map((id) => team(id))
+    const store = fakeStore({ tournaments: [tournament({ num_groups: 3 })], 'tournament-teams': teams })
+    await expect(runDraw(store.payload, 1)).rejects.toMatchObject({
+      code: 'POOLS_TOO_SMALL',
+      details: { teams: 7, groups: 3, maxGroups: 2, minSize: 3 },
+    })
+    expect(store.rows('tournament-teams').every((t) => t.group_label == null)).toBe(true)
+  })
+
+  it('draws 9 teams into 3 pools of 3', async () => {
+    const teams = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((id) => team(id))
+    const store = fakeStore({ tournaments: [tournament({ num_groups: 3 })], 'tournament-teams': teams })
+    await runDraw(store.payload, 1)
+    const sizes = Object.values(
+      store.rows('tournament-teams').reduce<Record<string, number>>((m, t) => ({ ...m, [t.group_label]: (m[t.group_label] ?? 0) + 1 }), {}),
+    )
+    expect(sizes).toEqual([3, 3, 3])
   })
 
   it('refuses once a schedule exists, instead of orphaning it', async () => {

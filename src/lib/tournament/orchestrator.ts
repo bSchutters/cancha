@@ -1,5 +1,5 @@
 import type { Payload } from 'payload'
-import { drawGroups } from './draw'
+import { drawGroups, maxGroupsFor, MIN_GROUP_SIZE } from './draw'
 import { buildSchedule, buildScheduleMaps } from './schedule'
 import { computeStandings } from './standings'
 import { setsWon } from './sets'
@@ -24,6 +24,8 @@ export class TournamentError extends Error {
   constructor(
     public code: string,
     message: string,
+    /** Values the client needs to word the error in the user's language. */
+    public details?: Record<string, number | string>,
   ) {
     super(message)
     this.name = 'TournamentError'
@@ -97,10 +99,15 @@ function rankingDepthOf(t: AnyDoc): RankingDepth {
 export async function runDraw(payload: Payload, tournamentId: Id, req?: TxReq) {
   const tournament = await loadTournament(payload, tournamentId, req)
   const teams = await confirmedTeams(payload, tournamentId, req)
-  if (teams.length < tournament.num_groups) {
+  // Never a pool of 2 (or 1): the balanced draw gives each pool floor(teams / pools) or one more.
+  if (teams.length < tournament.num_groups * MIN_GROUP_SIZE) {
+    const maxGroups = maxGroupsFor(teams.length)
     throw new TournamentError(
-      'PRECONDITION_FAILED',
-      `Pas assez d’équipes confirmées (${teams.length}) pour ${tournament.num_groups} poules`,
+      'POOLS_TOO_SMALL',
+      maxGroups > 0
+        ? `${teams.length} équipes confirmées ne remplissent pas ${tournament.num_groups} poules d’au moins ${MIN_GROUP_SIZE} : passez à ${maxGroups} poule(s) au plus.`
+        : `Il faut au moins ${MIN_GROUP_SIZE} équipes confirmées pour un tirage (${teams.length} aujourd’hui).`,
+      { teams: teams.length, groups: tournament.num_groups, maxGroups, minSize: MIN_GROUP_SIZE },
     )
   }
 
@@ -793,7 +800,7 @@ export async function devSimulate(payload: Payload, slugOrId: Id) {
   const steps: string[] = []
 
   const confirmed = await confirmedTeams(payload, t.id)
-  if (confirmed.length < (t.num_groups ?? 4)) {
+  if (confirmed.length < (t.num_groups ?? 4) * MIN_GROUP_SIZE) {
     await devSeedTeams(payload, t.id)
     steps.push('seed')
   }

@@ -124,6 +124,7 @@ const ERROR_STATUS: Record<string, number> = {
   REGISTRATION_CLOSED: 409,
   NEXT_MATCH_PLAYED: 409,
   BUSY: 409,
+  POOLS_TOO_SMALL: 409,
 }
 
 /** Map an orchestrator action result/throw to a JSON response with the error contract. */
@@ -134,7 +135,7 @@ export async function runAction(fn: () => Promise<unknown>): Promise<NextRespons
   } catch (err) {
     if (err instanceof TournamentError) {
       return NextResponse.json(
-        { error: { code: err.code, message: err.message } },
+        { error: { code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) } },
         { status: ERROR_STATUS[err.code] ?? 400 },
       )
     }
