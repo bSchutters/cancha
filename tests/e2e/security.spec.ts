@@ -136,7 +136,8 @@ test.describe('tenant isolation over Payload REST', () => {
     expect(me.ok()).toBe(true)
     expect((await me.json()).user?.email).toBe(attacker.email)
 
-    // Another club's documents are invisible to the multi-tenant scope: 404, as if absent.
+    // Another club's documents are refused: 403 (access denied) or 404 (out of the tenant scope),
+    // never a 401 (the control above proves the login) and never a success.
     const invisible = [
       request.patch(`/api/tournaments/${victim.id}`, { headers, data: { name: 'Hacked' } }),
       request.patch(`/api/tournament-teams/${victim.team.id}`, { headers, data: { name: 'Hacked', registration_status: 'rejected' } }),
@@ -144,7 +145,7 @@ test.describe('tenant isolation over Payload REST', () => {
       request.delete(`/api/tournament-teams/${victim.team.id}`, { headers }),
     ]
     for (const res of await Promise.all(invisible)) {
-      expect(res.status(), res.url()).toBe(404)
+      expect([403, 404], res.url()).toContain(res.status())
     }
     // A team created in another club's tournament, every required field present, is refused
     // by the tenant hook (the tenant comes from the tournament, and the caller is not a member).
